@@ -123,18 +123,23 @@ export class CatalogService {
     return null;
   }
 
-  /** Validates that every referenced option exists and belongs to the expected group. */
+  /**
+   * Validates, in one query, that every referenced option exists and belongs to the expected
+   * group (a colour id cannot be used as a brand). Returns the options by id.
+   */
   async assertOptions(expected: { id: string | null | undefined; group: OptionGroup; label: string }[]) {
     const wanted = expected.filter((item): item is { id: string; group: OptionGroup; label: string } => !!item.id);
-    if (!wanted.length) return;
-    const found = await this.prisma.catalogOption.findMany({
-      where: { id: { in: [...new Set(wanted.map((item) => item.id))] } },
-      select: { id: true, group: true },
-    });
-    const byId = new Map(found.map((option) => [option.id, option.group]));
+    const found = wanted.length
+      ? await this.prisma.catalogOption.findMany({
+          where: { id: { in: [...new Set(wanted.map((item) => item.id))] } },
+          select: { id: true, group: true, name: true, slug: true },
+        })
+      : [];
+    const byId = new Map(found.map((option) => [option.id, option]));
     for (const item of wanted) {
-      if (byId.get(item.id) !== item.group) throw new BadRequestException(`Choose a valid ${item.label}`);
+      if (byId.get(item.id)?.group !== item.group) throw new BadRequestException(`Choose a valid ${item.label}`);
     }
+    return byId;
   }
 
   /** One grouped query per group, never one query per option. */
