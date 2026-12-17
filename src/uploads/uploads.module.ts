@@ -22,9 +22,21 @@ export class UploadsController {
   }
 }
 
+@Controller('uploads')
+export class UserUploadsController {
+  constructor(private readonly uploads: UploadsService) {}
+
+  /** Any signed-in user may upload a profile picture (into the avatars folder only). */
+  @Get('avatar-signature')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  avatarSignature() {
+    return this.uploads.createSignature('avatars');
+  }
+}
+
 @Global()
 @Module({
-  controllers: [UploadsController],
+  controllers: [UploadsController, UserUploadsController],
   providers: [UploadsService],
   exports: [UploadsService],
 })
