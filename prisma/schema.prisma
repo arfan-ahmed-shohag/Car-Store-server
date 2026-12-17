@@ -1,0 +1,503 @@
+// AutoSphere data model.
+//
+// Conventions
+// - Money is stored as Decimal(14,2) in major units (e.g. 48500.00 USD). Convert to
+//   Stripe minor units only at the payment boundary (src/common/money.ts).
+// - Every product is sold through variants. A variant is one colour of one product and
+//   owns its stock, SKU and image gallery, so switching colour switches the images.
+// - Orders snapshot names, prices and images so later catalogue edits never change history.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Users & auth ─────────────────────────────
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+model User {
+  id                  String     @id @default(uuid()) @db.Uuid
+  firstName           String     @db.VarChar(50)
+  lastName            String     @db.VarChar(50)
+  /// Always stored lower-cased and trimmed.
+  email               String     @unique @db.VarChar(254)
+  phoneNumber         String?    @db.VarChar(20)
+  passwordHash        String
+  role                Role       @default(USER)
+  status              UserStatus @default(ACTIVE)
+  gender              Gender?
+  dateOfBirth         DateTime?  @db.Date
+  location            String?    @db.VarChar(120)
+  about               String?    @db.VarChar(500)
+  district            String?    @db.VarChar(80)
+  upazila             String?    @db.VarChar(80)
+  postOffice          String?    @db.VarChar(80)
+  postalCode          String?    @db.VarChar(20)
+  avatarUrl           String?    @db.VarChar(500)
+  /// Brute-force protection: consecutive failed logins and the lock that follows.
+  failedLoginAttempts Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  /// Bumped on password change / block so every issued access token becomes invalid.
+  tokenVersion        Int        @default(0)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+  deletedAt           DateTime?
+
+  refreshTokens RefreshToken[]
+  orders        Order[]
+  reviews       Review[]
+
+  @@index([role, status])
+  @@index([createdAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  /// SHA-256 of the opaque token sent in the httpOnly cookie. The raw token is never stored.
+  tokenHash String    @unique @db.Char(64)
+  /// All tokens produced by rotating one login share a family; reuse of a rotated
+  /// token revokes the whole family (stolen-token detection).
+  familyId  String    @db.Uuid
+  expiresAt DateTime
+  revokedAt DateTime?
+  rotatedAt DateTime?
+  userAgent String?   @db.VarChar(255)
+  ip        String?   @db.VarChar(64)
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Catalogue options ─────────────────────────────
+
+/// The option groups managed on the admin "Product settings" screen.
+enum OptionGroup {
+  BRAND
+  CATEGORY
+  BODY_TYPE
+  FUEL_TYPE
+  TRANSMISSION
+  CONDITION
+  COLOR
+  FEATURE
+  WARRANTY
+  AVAILABILITY
+}
+
+model CatalogOption {
+  id        String      @id @default(uuid()) @db.Uuid
+  group     OptionGroup
+  name      String      @db.VarChar(80)
+  slug      String      @db.VarChar(100)
+  active    Boolean     @default(true)
+  /// Swatch colour for COLOR options, e.g. "#bd2638".
+  colorHex  String?     @db.VarChar(7)
+  /// Logo for BRAND options (shown in "Shop by brand").
+  logoUrl   String?     @db.VarChar(500)
+  logoScale Decimal?    @db.Decimal(4, 2)
+  sortOrder Int         @default(0)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  brandProducts        Product[]        @relation("ProductBrand")
+  categoryProducts     Product[]        @relation("ProductCategory")
+  bodyTypeProducts     Product[]        @relation("ProductBodyType")
+  fuelTypeProducts     Product[]        @relation("ProductFuelType")
+  transmissionProducts Product[]        @relation("ProductTransmission")
+  conditionProducts    Product[]        @relation("ProductCondition")
+  warrantyProducts     Product[]        @relation("ProductWarranty")
+  availabilityProducts Product[]        @relation("ProductAvailability")
+  colorVariants        ProductVariant[]
+  featureProducts      ProductFeature[]
+
+  @@unique([group, slug])
+  @@index([group, active, sortOrder])
+}
+
+// ───────────────────────────── Products ─────────────────────────────
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum Currency {
+  USD
+  BDT
+}
+
+model Product {
+  id               String        @id @default(uuid()) @db.Uuid
+  slug             String        @unique @db.VarChar(160)
+  sku              String        @unique @db.VarChar(40)
+  name             String        @db.VarChar(140)
+  model            String        @db.VarChar(100)
+  status           ProductStatus @default(DRAFT)
+  year             Int
+  mileage          Int           @default(0)
+  engineSize       String?       @db.VarChar(40)
+  shortDescription String?       @db.VarChar(240)
+  description      String?
+  tags             String[]      @default([])
+
+  priceUsd          Decimal  @db.Decimal(14, 2)
+  compareAtPriceUsd Decimal? @db.Decimal(14, 2)
+  priceBdt          Decimal  @db.Decimal(14, 2)
+  compareAtPriceBdt Decimal? @db.Decimal(14, 2)
+
+  isFeatured    Boolean @default(false)
+  showInExplore Boolean @default(false)
+
+  brandId        String  @db.Uuid
+  categoryId     String  @db.Uuid
+  bodyTypeId     String? @db.Uuid
+  fuelTypeId     String? @db.Uuid
+  transmissionId String? @db.Uuid
+  conditionId    String? @db.Uuid
+  warrantyId     String? @db.Uuid
+  availabilityId String? @db.Uuid
+
+  /// Denormalised so listing pages never query stock, reviews or sales per row (no N+1).
+  totalStock    Int     @default(0)
+  ratingAverage Decimal @default(0) @db.Decimal(3, 2)
+  ratingCount   Int     @default(0)
+  soldCount     Int     @default(0)
+
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  brand        CatalogOption  @relation("ProductBrand", fields: [brandId], references: [id], onDelete: Restrict)
+  category     CatalogOption  @relation("ProductCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  bodyType     CatalogOption? @relation("ProductBodyType", fields: [bodyTypeId], references: [id], onDelete: Restrict)
+  fuelType     CatalogOption? @relation("ProductFuelType", fields: [fuelTypeId], references: [id], onDelete: Restrict)
+  transmission CatalogOption? @relation("ProductTransmission", fields: [transmissionId], references: [id], onDelete: Restrict)
+  condition    CatalogOption? @relation("ProductCondition", fields: [conditionId], references: [id], onDelete: Restrict)
+  warranty     CatalogOption? @relation("ProductWarranty", fields: [warrantyId], references: [id], onDelete: Restrict)
+  availability CatalogOption? @relation("ProductAvailability", fields: [availabilityId], references: [id], onDelete: Restrict)
+
+  variants   ProductVariant[]
+  features   ProductFeature[]
+  reviews    Review[]
+  orderItems OrderItem[]
+  deals      Deal[]
+
+  @@index([status, createdAt])
+  @@index([status, priceUsd])
+  @@index([status, priceBdt])
+  @@index([status, isFeatured])
+  @@index([status, showInExplore])
+  @@index([brandId])
+  @@index([categoryId])
+  @@index([bodyTypeId])
+  @@index([fuelTypeId])
+  @@index([model])
+}
+
+model ProductFeature {
+  productId String @db.Uuid
+  featureId String @db.Uuid
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  feature CatalogOption @relation(fields: [featureId], references: [id], onDelete: Restrict)
+
+  @@id([productId, featureId])
+  @@index([featureId])
+}
+
+/// One colour of a product. Stock is tracked here and reserved atomically at checkout.
+model ProductVariant {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @db.Uuid
+  colorId   String   @db.Uuid
+  /// Display name, defaults to the colour name ("Red", "Standard").
+  name      String   @db.VarChar(80)
+  sku       String   @unique @db.VarChar(60)
+  stock     Int      @default(0)
+  isDefault Boolean  @default(false)
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product    Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  color      CatalogOption  @relation(fields: [colorId], references: [id], onDelete: Restrict)
+  images     VariantImage[]
+  orderItems OrderItem[]
+
+  @@unique([productId, colorId])
+  @@index([productId, sortOrder])
+  @@index([colorId])
+}
+
+model VariantImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  variantId String   @db.Uuid
+  url       String   @db.VarChar(500)
+  /// Cloudinary public_id, used to delete the asset when the image is removed.
+  publicId  String?  @db.VarChar(255)
+  alt       String?  @db.VarChar(200)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([variantId, sortOrder])
+}
+
+// ───────────────────────────── Orders & payments ─────────────────────────────
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+model Order {
+  id            String        @id @default(uuid()) @db.Uuid
+  /// Human-friendly sequential number shown as "AS-1001".
+  number        Int           @unique @default(autoincrement())
+  userId        String        @db.Uuid
+  status        OrderStatus   @default(PENDING)
+  paymentStatus PaymentStatus @default(UNPAID)
+  currency      Currency
+  subtotal      Decimal       @db.Decimal(14, 2)
+  total         Decimal       @db.Decimal(14, 2)
+  itemCount     Int
+
+  /// Client-supplied Idempotency-Key: a double-clicked "Place order" creates one order.
+  idempotencyKey String? @db.VarChar(100)
+
+  shippingName    String  @db.VarChar(120)
+  shippingPhone   String  @db.VarChar(20)
+  shippingAddress String  @db.VarChar(300)
+  shippingCity    String  @db.VarChar(80)
+  shippingPostal  String? @db.VarChar(20)
+  shippingCountry String  @default("BD") @db.VarChar(2)
+  notes           String? @db.VarChar(500)
+
+  /// Unpaid orders hold reserved stock until this moment.
+  expiresAt     DateTime?
+  /// Guards against releasing reserved stock twice.
+  stockReleased Boolean   @default(false)
+  paidAt        DateTime?
+  cancelledAt   DateTime?
+  deliveredAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items   OrderItem[]
+  payment Payment?
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([paymentStatus, createdAt])
+  @@index([paymentStatus, expiresAt])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  orderId     String  @db.Uuid
+  productId   String  @db.Uuid
+  variantId   String  @db.Uuid
+  productName String  @db.VarChar(140)
+  variantName String  @db.VarChar(80)
+  colorHex    String? @db.VarChar(7)
+  imageUrl    String? @db.VarChar(500)
+  sku         String  @db.VarChar(60)
+  unitPrice   Decimal @db.Decimal(14, 2)
+  quantity    Int
+  lineTotal   Decimal @db.Decimal(14, 2)
+
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+enum PaymentProvider {
+  STRIPE
+}
+
+/// Exactly one payment per order (orderId is unique) and exactly one Stripe Checkout
+/// Session per payment (created with an idempotency key derived from the order id).
+model Payment {
+  id                      String          @id @default(uuid()) @db.Uuid
+  orderId                 String          @unique @db.Uuid
+  provider                PaymentProvider @default(STRIPE)
+  status                  PaymentStatus   @default(UNPAID)
+  currency                Currency
+  amount                  Decimal         @db.Decimal(14, 2)
+  amountRefunded          Decimal         @default(0) @db.Decimal(14, 2)
+  stripeCheckoutSessionId String?         @unique @db.VarChar(255)
+  stripeCheckoutUrl       String?         @db.VarChar(1000)
+  stripePaymentIntentId   String?         @unique @db.VarChar(255)
+  failureReason           String?         @db.VarChar(500)
+  paidAt                  DateTime?
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+/// Stripe event ids we have processed. Stripe retries webhooks, so each event is applied once.
+model StripeEvent {
+  id          String   @id @db.VarChar(255)
+  type        String   @db.VarChar(100)
+  processedAt DateTime @default(now())
+
+  @@index([processedAt])
+}
+
+// ───────────────────────────── Reviews ─────────────────────────────
+
+model Review {
+  id                 String   @id @default(uuid()) @db.Uuid
+  productId          String   @db.Uuid
+  userId             String   @db.Uuid
+  rating             Int
+  comment            String   @db.VarChar(2000)
+  isVerifiedPurchase Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, userId])
+  @@index([productId, createdAt])
+  @@index([userId, createdAt])
+}
+
+// ───────────────────────────── Storefront content ─────────────────────────────
+
+model HeroSlide {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String   @db.VarChar(120)
+  subtitle    String?  @db.VarChar(120)
+  description String?  @db.VarChar(240)
+  detail      String?  @db.VarChar(240)
+  imageUrl    String   @db.VarChar(500)
+  imageAlt    String   @default("") @db.VarChar(200)
+  buttonLabel String   @default("Explore cars") @db.VarChar(40)
+  href        String   @default("/products") @db.VarChar(300)
+  sortOrder   Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([active, sortOrder])
+}
+
+model Promotion {
+  id          String   @id @default(uuid()) @db.Uuid
+  eyebrow     String?  @db.VarChar(80)
+  title       String   @db.VarChar(120)
+  description String?  @db.VarChar(240)
+  imageUrl    String   @db.VarChar(500)
+  imageAlt    String   @default("") @db.VarChar(200)
+  buttonLabel String   @default("Shop now") @db.VarChar(40)
+  href        String   @default("/products") @db.VarChar(300)
+  sortOrder   Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([active, sortOrder])
+}
+
+/// "Deal of the day". While active, checkout charges the deal price for this product.
+model Deal {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @db.Uuid
+  priceUsd  Decimal  @db.Decimal(14, 2)
+  priceBdt  Decimal  @db.Decimal(14, 2)
+  startsAt  DateTime @default(now())
+  endsAt    DateTime
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([active, startsAt, endsAt])
+  @@index([productId])
+}
+
+/// Small JSON documents for text blocks such as the newsletter and the call-to-action.
+model SiteSetting {
+  key       String   @id @db.VarChar(60)
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// ───────────────────────────── Contact & newsletter ─────────────────────────────
+
+enum ContactStatus {
+  NEW
+  READ
+  ARCHIVED
+}
+
+model ContactMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  name      String        @db.VarChar(120)
+  email     String        @db.VarChar(254)
+  message   String        @db.VarChar(5000)
+  status    ContactStatus @default(NEW)
+  createdAt DateTime      @default(now())
+
+  @@index([status, createdAt])
+}
+
+model NewsletterSubscriber {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique @db.VarChar(254)
+  createdAt DateTime @default(now())
+}
