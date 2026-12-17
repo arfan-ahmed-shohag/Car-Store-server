@@ -18,7 +18,10 @@ import { PrismaModule } from './prisma/prisma.module';
     ScheduleModule.forRoot(),
     // Global per-IP limit. Sensitive routes (login, register, contact) add stricter limits.
     // Storage is in-memory with automatic expiry; use a Redis store when running >1 instance.
-    ThrottlerModule.forRoot({ throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }] }),
+    ThrottlerModule.forRoot({
+      throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+      errorMessage: 'Too many requests. Please wait a moment and try again.',
+    }),
     AuthModule,
     UsersModule,
   ],
