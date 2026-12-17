@@ -4,6 +4,8 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
+import { UploadsModule } from './uploads/uploads.module';
+import { CatalogModule } from './catalog/catalog.module';
 import { JwtAuthGuard, RolesGuard } from './auth/guards';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { ResponseInterceptor } from './common/response.interceptor';
@@ -24,6 +26,8 @@ import { PrismaModule } from './prisma/prisma.module';
     }),
     AuthModule,
     UsersModule,
+    UploadsModule,
+    CatalogModule,
   ],
   controllers: [HealthController],
   providers: [
