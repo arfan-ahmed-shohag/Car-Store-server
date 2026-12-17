@@ -5,6 +5,7 @@ import { TokenService } from '../auth/token.service';
 import { toNumber } from '../common/money';
 import { paginated, skipTake } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadsService } from '../uploads/uploads.service';
 import { AdminUserQueryDto, CreateAdminDto, UpdateProfileDto } from './dto/users.dto';
 import { publicUserSelect, toPublicUser } from './user.mapper';
 
@@ -14,9 +15,11 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
     private readonly tokens: TokenService,
+    private readonly uploads: UploadsService,
   ) {}
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
+    this.uploads.assertAllowedImageUrls([dto.avatarUrl]);
     const user = await this.prisma.user.update({
       where: { id: userId },
       data: { ...dto, dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined },
