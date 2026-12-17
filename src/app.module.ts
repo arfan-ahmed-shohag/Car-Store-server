@@ -7,6 +7,7 @@ import { UsersModule } from './users/users.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { ProductsModule } from './products/products.module';
+import { OrdersModule } from './orders/orders.module';
 import { JwtAuthGuard, RolesGuard } from './auth/guards';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { ResponseInterceptor } from './common/response.interceptor';
@@ -30,6 +31,7 @@ import { PrismaModule } from './prisma/prisma.module';
     UploadsModule,
     CatalogModule,
     ProductsModule,
+    OrdersModule,
   ],
   controllers: [HealthController],
   providers: [
