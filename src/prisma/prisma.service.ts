@@ -22,7 +22,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
     });
-    super({ adapter, log: ['warn', 'error'] });
+    // PRISMA_LOG_QUERIES=true prints every SQL statement: the quickest way to spot an N+1.
+    super({ adapter, log: process.env.PRISMA_LOG_QUERIES === 'true' ? ['query', 'warn', 'error'] : ['warn', 'error'] });
   }
 
   async onModuleInit(): Promise<void> {
