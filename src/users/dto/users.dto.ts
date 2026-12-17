@@ -6,7 +6,6 @@ import {
   IsIn,
   IsOptional,
   IsString,
-  IsUrl,
   Matches,
   MaxLength,
   MinLength,
@@ -51,7 +50,8 @@ export class UpdateProfileDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(20)
   postalCode?: string;
 
-  @IsOptional() @IsUrl({ protocols: ['https'], require_protocol: true }) @MaxLength(500)
+  /** Must be an image uploaded through /admin/uploads (checked in the service). */
+  @IsOptional() @IsString() @MaxLength(500)
   avatarUrl?: string;
 }
 
