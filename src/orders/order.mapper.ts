@@ -1,0 +1,119 @@
+import type { Prisma } from '../generated/prisma/client';
+import { toNumber } from '../common/money';
+
+/** One select for every order view; items and payment are batched by Prisma (no N+1). */
+export const orderSelect = {
+  id: true,
+  number: true,
+  status: true,
+  paymentStatus: true,
+  currency: true,
+  subtotal: true,
+  total: true,
+  itemCount: true,
+  shippingName: true,
+  shippingPhone: true,
+  shippingAddress: true,
+  shippingCity: true,
+  shippingPostal: true,
+  shippingCountry: true,
+  notes: true,
+  expiresAt: true,
+  paidAt: true,
+  cancelledAt: true,
+  deliveredAt: true,
+  createdAt: true,
+  updatedAt: true,
+  items: {
+    orderBy: { id: 'asc' },
+    select: {
+      id: true,
+      productId: true,
+      variantId: true,
+      productName: true,
+      variantName: true,
+      colorHex: true,
+      imageUrl: true,
+      sku: true,
+      unitPrice: true,
+      quantity: true,
+      lineTotal: true,
+      product: { select: { slug: true } },
+    },
+  },
+  payment: {
+    select: { status: true, amountRefunded: true, stripeCheckoutUrl: true, stripePaymentIntentId: true, failureReason: true },
+  },
+} as const satisfies Prisma.OrderSelect;
+
+export const adminOrderSelect = {
+  ...orderSelect,
+  user: { select: { id: true, firstName: true, lastName: true, email: true, phoneNumber: true } },
+} as const satisfies Prisma.OrderSelect;
+
+type OrderRow = Prisma.OrderGetPayload<{ select: typeof orderSelect }>;
+type AdminOrderRow = Prisma.OrderGetPayload<{ select: typeof adminOrderSelect }>;
+
+export const formatOrderNumber = (number: number) => `AS-${number}`;
+
+export function toOrderResponse(order: OrderRow) {
+  const awaitingPayment =
+    order.paymentStatus === 'UNPAID' && order.status === 'PENDING' && !!order.expiresAt && order.expiresAt > new Date();
+  return {
+    id: order.id,
+    number: formatOrderNumber(order.number),
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    currency: order.currency,
+    subtotal: toNumber(order.subtotal)!,
+    total: toNumber(order.total)!,
+    amountRefunded: toNumber(order.payment?.amountRefunded) ?? 0,
+    itemCount: order.itemCount,
+    items: order.items.map((item) => ({
+      id: item.id,
+      productId: item.productId,
+      productSlug: item.product.slug,
+      variantId: item.variantId,
+      name: item.productName,
+      variantName: item.variantName,
+      color: item.colorHex,
+      image: item.imageUrl,
+      sku: item.sku,
+      unitPrice: toNumber(item.unitPrice)!,
+      quantity: item.quantity,
+      lineTotal: toNumber(item.lineTotal)!,
+    })),
+    shipping: {
+      name: order.shippingName,
+      phone: order.shippingPhone,
+      address: order.shippingAddress,
+      city: order.shippingCity,
+      postalCode: order.shippingPostal,
+      country: order.shippingCountry,
+    },
+    notes: order.notes,
+    /** Present only while the customer can still pay. */
+    checkoutUrl: awaitingPayment ? (order.payment?.stripeCheckoutUrl ?? null) : null,
+    canPay: awaitingPayment,
+    canCancel: order.paymentStatus === 'UNPAID' && order.status === 'PENDING',
+    expiresAt: order.expiresAt,
+    paidAt: order.paidAt,
+    cancelledAt: order.cancelledAt,
+    deliveredAt: order.deliveredAt,
+    createdAt: order.createdAt,
+  };
+}
+
+export function toAdminOrderResponse(order: AdminOrderRow) {
+  return {
+    ...toOrderResponse(order),
+    customer: {
+      id: order.user.id,
+      name: `${order.user.firstName} ${order.user.lastName}`.trim(),
+      email: order.user.email,
+      phone: order.user.phoneNumber,
+    },
+    paymentIntentId: order.payment?.stripePaymentIntentId ?? null,
+    failureReason: order.payment?.failureReason ?? null,
+  };
+}
