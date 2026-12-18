@@ -4,6 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
 import { MailModule } from './mail/mail.module';
+import { ExchangeRateModule } from './exchange-rate/exchange-rate.module';
 import { UsersModule } from './users/users.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { CatalogModule } from './catalog/catalog.module';
@@ -32,6 +33,7 @@ import { PrismaModule } from './prisma/prisma.module';
       errorMessage: 'Too many requests. Please wait a moment and try again.',
     }),
     MailModule,
+    ExchangeRateModule,
     AuthModule,
     UsersModule,
     UploadsModule,
