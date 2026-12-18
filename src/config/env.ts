@@ -43,6 +43,9 @@ export const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().startsWith('whsec_'),
   CHECKOUT_EXPIRES_MINUTES: z.coerce.number().int().min(30).max(1440).default(30),
 
+  // Used only when the live USD→BDT rate cannot be fetched (taka per dollar).
+  EXCHANGE_RATE_FALLBACK_BDT: z.coerce.number().min(50).max(500).default(122),
+
   CLOUDINARY_CLOUD_NAME: z.string().min(1),
   CLOUDINARY_API_KEY: z.string().min(1),
   CLOUDINARY_API_SECRET: z.string().min(1),
