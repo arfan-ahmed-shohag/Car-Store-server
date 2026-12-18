@@ -72,6 +72,32 @@ export class ProductsService {
     return rows.map(toProductCard);
   }
 
+  /**
+   * Details for several cars in two queries (products, then their running deals), returned in
+   * the order asked for. Cars that are no longer published are left out.
+   */
+  async compare(ids: string[]) {
+    const unique = [...new Set(ids)];
+    const now = new Date();
+    const [rows, deals] = await this.prisma.$transaction([
+      this.prisma.product.findMany({ where: { id: { in: unique }, status: 'PUBLISHED' }, select: productDetailSelect }),
+      this.prisma.deal.findMany({
+        where: { productId: { in: unique }, active: true, startsAt: { lte: now }, endsAt: { gt: now } },
+        orderBy: { endsAt: 'asc' },
+        select: { productId: true, priceUsd: true, priceBdt: true, endsAt: true },
+      }),
+    ]);
+    const dealFor = new Map<string, { USD: number; BDT: number; endsAt: Date }>();
+    for (const deal of deals) {
+      if (!dealFor.has(deal.productId)) dealFor.set(deal.productId, { USD: toNumber(deal.priceUsd)!, BDT: toNumber(deal.priceBdt)!, endsAt: deal.endsAt });
+    }
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return unique.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [toProductDetail(row, dealFor.get(id) ?? null)] : [];
+    });
+  }
+
   /** The deal price currently charged for a product, if a deal is running. */
   async activeDeal(productId: string) {
     const now = new Date();
@@ -119,7 +145,7 @@ export class ProductsService {
           updatedAt: true,
           brand: { select: { name: true } },
           category: { select: { name: true } },
-          _count: { select: { variants: true } },
+          _count: { select: { variants: true, wishlistedBy: true } },
           variants: {
             where: { active: true },
             orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }],
@@ -136,6 +162,7 @@ export class ProductsService {
       category: category.name,
       price: { USD: toNumber(priceUsd)!, BDT: toNumber(priceBdt)! },
       colorCount: _count.variants,
+      wishlistCount: _count.wishlistedBy,
       image: variants[0]?.images[0]?.url ?? null,
     }));
     return paginated(items, total, query);

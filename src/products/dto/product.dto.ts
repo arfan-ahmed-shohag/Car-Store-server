@@ -210,3 +210,15 @@ export class AdminProductQueryDto extends PaginationQueryDto {
   @IsOptional() @IsIn(['low', 'out'])
   stock?: 'low' | 'out';
 }
+
+/** Side-by-side comparison: 2 to 4 cars, by id, in the order they should be shown. */
+export const MAX_COMPARE = 4;
+
+export class CompareQueryDto {
+  @Transform(toStringArray)
+  @IsArray()
+  @ArrayMinSize(2, { message: 'Choose at least 2 cars to compare' })
+  @ArrayMaxSize(MAX_COMPARE, { message: `You can compare up to ${MAX_COMPARE} cars at a time` })
+  @IsUUID('all', { each: true })
+  ids!: string[];
+}
