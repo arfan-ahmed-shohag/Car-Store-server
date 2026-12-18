@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 import { normaliseEmail, PASSWORD_MESSAGE, PASSWORD_RULE, PHONE_RULE, trim } from '../../auth/dto/auth.dto';
 import { PASSWORD_MAX_LENGTH } from '../../auth/password.service';
+import { normalisePhone } from '../phone';
 import { PaginationQueryDto } from '../../common/pagination';
 
 const upper = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.toUpperCase() : value);
@@ -23,7 +24,7 @@ export class UpdateProfileDto {
   @IsOptional() @Transform(trim) @IsString() @MinLength(1) @MaxLength(50)
   lastName?: string;
 
-  @IsOptional() @Transform(trim) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
+  @IsOptional() @Transform(normalisePhone) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
   phoneNumber?: string;
 
   @IsOptional() @Transform(upper) @IsEnum(['MALE', 'FEMALE', 'OTHER'])
@@ -85,7 +86,7 @@ export class CreateAdminDto {
   @Transform(normaliseEmail) @IsEmail() @MaxLength(254)
   email: string;
 
-  @IsOptional() @Transform(trim) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
+  @IsOptional() @Transform(normalisePhone) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
   phoneNumber?: string;
 
   @IsString() @MaxLength(PASSWORD_MAX_LENGTH) @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })

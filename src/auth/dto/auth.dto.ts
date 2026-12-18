@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { PASSWORD_MAX_LENGTH } from '../password.service';
+import { normalisePhone } from '../../users/phone';
 
 export const normaliseEmail = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().toLowerCase() : value;
@@ -22,7 +23,7 @@ export class RegisterDto {
   @Transform(normaliseEmail) @IsEmail() @MaxLength(254)
   email: string;
 
-  @IsOptional() @Transform(trim) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
+  @IsOptional() @Transform(normalisePhone) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
   phoneNumber?: string;
 
   @IsString() @MaxLength(PASSWORD_MAX_LENGTH) @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
