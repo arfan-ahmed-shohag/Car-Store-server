@@ -1,10 +1,11 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Patch, Post, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Patch, Post, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import { CurrentUser, Public, ResponseMessage, type AuthUser } from '../common/decorators';
 import { AppConfig } from '../config/app-config.service';
 import { AuthResult, AuthService } from './auth.service';
-import { ChangePasswordDto, LoginDto, RegisterDto } from './dto/auth.dto';
+import { ChangePasswordDto, ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto, ResetTokenDto } from './dto/auth.dto';
+import { PasswordResetService } from './password-reset.service';
 import { SessionContext, TokenService } from './token.service';
 
 export const REFRESH_COOKIE = 'as_rt';
@@ -16,6 +17,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly tokens: TokenService,
     private readonly config: AppConfig,
+    private readonly passwordReset: PasswordResetService,
   ) {}
 
   @Public()
@@ -60,6 +62,39 @@ export class AuthController {
     this.assertTrustedOrigin(req);
     await this.auth.logout(readCookie(req));
     res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+    return null;
+  }
+
+  /** Same answer whether or not the email has an account (no account enumeration). */
+  @Public()
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @ResponseMessage('If an account exists for this email, a reset link is on its way.')
+  async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+    await this.passwordReset.requestReset(dto.email, req.ip);
+    return null;
+  }
+
+  /** Lets the reset page show a clear message for a dead link before the user types a password. */
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('reset-password/verify')
+  @HttpCode(HttpStatus.OK)
+  async verifyResetToken(@Body() dto: ResetTokenDto) {
+    return { valid: await this.passwordReset.isValid(dto.token) };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  @ResponseMessage('Your password has been reset. Please sign in with your new password.')
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    if (dto.confirmPassword !== undefined && dto.confirmPassword !== dto.password) {
+      throw new BadRequestException('Password and confirm password must match');
+    }
+    await this.passwordReset.reset(dto.token, dto.password);
     return null;
   }
 
