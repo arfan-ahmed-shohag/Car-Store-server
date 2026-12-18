@@ -69,6 +69,7 @@ model User {
   orders              Order[]
   reviews             Review[]
   addresses           Address[]
+  wishlist            WishlistItem[]
 
   @@index([role, status])
   @@index([createdAt])
@@ -255,11 +256,12 @@ model Product {
   warranty     CatalogOption? @relation("ProductWarranty", fields: [warrantyId], references: [id], onDelete: Restrict)
   availability CatalogOption? @relation("ProductAvailability", fields: [availabilityId], references: [id], onDelete: Restrict)
 
-  variants   ProductVariant[]
-  features   ProductFeature[]
-  reviews    Review[]
-  orderItems OrderItem[]
-  deals      Deal[]
+  variants     ProductVariant[]
+  features     ProductFeature[]
+  reviews      Review[]
+  orderItems   OrderItem[]
+  deals        Deal[]
+  wishlistedBy WishlistItem[]
 
   @@index([status, createdAt])
   @@index([status, priceUsd])
@@ -358,19 +360,19 @@ model Order {
   /// Client-supplied Idempotency-Key: a double-clicked "Place order" creates one order.
   idempotencyKey String? @db.VarChar(100)
 
-  shippingName    String  @db.VarChar(120)
-  shippingPhone   String  @db.VarChar(20)
-  shippingAddress String  @db.VarChar(300)
-  shippingCity    String  @db.VarChar(80)
-  shippingPostal  String? @db.VarChar(20)
-  shippingCountry String  @default("BD") @db.VarChar(2)
+  shippingName       String  @db.VarChar(120)
+  shippingPhone      String  @db.VarChar(20)
+  shippingAddress    String  @db.VarChar(300)
+  shippingCity       String  @db.VarChar(80)
+  shippingPostal     String? @db.VarChar(20)
+  shippingCountry    String  @default("BD") @db.VarChar(2)
   /// Location snapshot (names for display, codes for filtering), copied when the order is placed.
   shippingRegion     String? @db.VarChar(120)
   shippingArea       String? @db.VarChar(120)
   shippingRegionCode String? @db.VarChar(40)
   shippingCityCode   String? @db.VarChar(40)
   shippingAreaCode   String? @db.VarChar(40)
-  notes           String? @db.VarChar(500)
+  notes              String? @db.VarChar(500)
 
   /// Unpaid orders hold reserved stock until this moment.
   expiresAt     DateTime?
@@ -562,4 +564,18 @@ model NewsletterSubscriber {
   id        String   @id @default(uuid()) @db.Uuid
   email     String   @unique @db.VarChar(254)
   createdAt DateTime @default(now())
+}
+
+/// A car a customer saved for later. One row per (customer, product).
+model WishlistItem {
+  userId    String   @db.Uuid
+  productId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([userId, createdAt])
+  @@index([productId])
 }

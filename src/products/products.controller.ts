@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { Public, ResponseMessage, Roles } from '../common/decorators';
-import { AdminProductQueryDto, ProductInputDto, ProductQueryDto, UpdateProductStatusDto, UpdateStockDto } from './dto/product.dto';
+import { AdminProductQueryDto, CompareQueryDto, ProductInputDto, ProductQueryDto, UpdateProductStatusDto, UpdateStockDto } from './dto/product.dto';
 import { ProductsService } from './products.service';
 
 @Controller('products')
@@ -12,6 +12,13 @@ export class ProductsController {
   @Get()
   list(@Query() query: ProductQueryDto) {
     return this.products.list(query);
+  }
+
+  /** Full details for 2 to 4 cars in one request (declared before ':idOrSlug'). */
+  @Public()
+  @Get('compare')
+  compare(@Query() query: CompareQueryDto) {
+    return this.products.compare(query.ids);
   }
 
   /** Accepts the product id or its slug. */
