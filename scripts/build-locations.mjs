@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+/**
+ * Builds the address dropdown data in src/locations/data from raw downloads:
+ *
+ *   GeoNames (CC BY 4.0, https://www.geonames.org)
+ *     https://download.geonames.org/export/dump/countryInfo.txt
+ *     https://download.geonames.org/export/dump/admin1CodesASCII.txt
+ *     https://download.geonames.org/export/dump/cities15000.zip   (unzipped: cities15000.txt)
+ *   Bangladesh geocode (MIT, https://github.com/nuhil/bangladesh-geocode)
+ *     divisions/divisions.json, districts/districts.json, upazilas/upazilas.json,
+ *     postcodes/postcodes.json
+ *
+ * Usage: node scripts/build-locations.mjs <folder with the files above>
+ *
+ * Bangladesh uses its own administrative levels (Division → District → Upazila/Thana, where
+ * city thanas come from the postcode list) plus post offices with their postal codes;
+ * every other country uses GeoNames (State/Province → City, cities over 15,000 people).
+ */
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const source = process.argv[2];
+if (!source) {
+  console.error('Usage: node scripts/build-locations.mjs <raw data folder>');
+  process.exit(1);
+}
+const out = join(import.meta.dirname, '..', 'src', 'locations', 'data');
+mkdirSync(out, { recursive: true });
+
+const lines = (file) => readFileSync(join(source, file), 'utf8').split('\n').filter((line) => line && !line.startsWith('#'));
+const byName = (a, b) => a[1].localeCompare(b[1], 'en');
+const bdTable = (file) => JSON.parse(readFileSync(join(source, file), 'utf8')).find((entry) => entry.type === 'table').data;
+
+// Countries: [code, name, calling code, postal-code regex]
+const countries = lines('countryInfo.txt')
+  .map((line) => line.split('\t'))
+  .filter((cols) => /^[A-Z]{2}$/.test(cols[0]))
+  .map(([code, , , , name, , , , , , , , phone, , postalRegex]) => [code, name, phone || '', postalRegex || ''])
+  .sort(byName);
+const countryCodes = new Set(countries.map(([code]) => code));
+
+// Regions and cities everywhere except Bangladesh, keyed "CC.ADMIN1" (GeoNames' own key).
+const regions = {};
+const regionKeys = new Set();
+for (const [key, name] of lines('admin1CodesASCII.txt').map((line) => line.split('\t'))) {
+  const country = key.slice(0, 2);
+  if (country === 'BD' || !countryCodes.has(country)) continue;
+  (regions[country] ??= []).push([key, name]);
+  regionKeys.add(key);
+}
+const cities = {};
+for (const cols of lines('cities15000.txt').map((line) => line.split('\t'))) {
+  const [id, name, , , , , , , country, , admin1] = cols;
+  const key = `${country}.${admin1}`;
+  if (country === 'BD' || !regionKeys.has(key)) continue;
+  (cities[key] ??= []).push([id, name]);
+}
+
+// Bangladesh: Division → District → Upazila, keyed by the official BBS codes.
+const divisions = bdTable('divisions.json');
+const districts = bdTable('districts.json');
+const upazilas = bdTable('upazilas.json');
+const divisionCode = new Map(divisions.map((row) => [row.id, row.bbs_code]));
+const districtCode = new Map(districts.map((row) => [row.id, row.bbs_code]));
+regions.BD = divisions.map((row) => [row.bbs_code, row.name]);
+for (const row of districts) (cities[divisionCode.get(row.division_id)] ??= []).push([row.bbs_code, row.name]);
+const areas = {};
+const postcodes = {};
+const upazilaCode = new Map();
+for (const row of upazilas) {
+  const parent = districtCode.get(row.district_id);
+  if (!parent) continue;
+  (areas[parent] ??= []).push([row.bbs_code, row.name]);
+  upazilaCode.set(row.id, row.bbs_code);
+}
+// City-corporation thanas are not upazilas: they come from the postcode list, one area per
+// thana name within its district, with a stable code built from the district and the name.
+const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const thanaCodes = new Map();
+for (const row of bdTable('postcodes.json')) {
+  const district = districtCode.get(row.district_id);
+  if (!district || !row.postcode) continue;
+  let area = row.upazila_id ? upazilaCode.get(row.upazila_id) : undefined;
+  if (!area && row.thana) {
+    const key = `${district}-T-${slug(row.thana)}`;
+    if (!thanaCodes.has(key)) {
+      thanaCodes.set(key, row.thana);
+      (areas[district] ??= []).push([key, `${row.thana} (city)`]);
+    }
+    area = key;
+  }
+  if (!area) continue;
+  const list = (postcodes[area] ??= []);
+  if (!list.some(([office, code]) => office === row.post_office && code === row.postcode)) list.push([row.post_office, row.postcode]);
+}
+
+for (const map of [regions, cities, areas, postcodes]) for (const list of Object.values(map)) list.sort(byName);
+
+const write = (file, data) => writeFileSync(join(out, file), JSON.stringify(data));
+write('countries.json', countries);
+write('regions.json', regions);
+write('cities.json', cities);
+write('areas.json', areas);
+write('postcodes.json', postcodes);
+writeFileSync(
+  join(out, 'SOURCES.md'),
+  '# Location data\n\nGenerated by `scripts/build-locations.mjs`; do not edit by hand.\n\n' +
+    '- Countries, regions and cities: [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).\n' +
+    '- Bangladesh divisions, districts, upazilas, thanas and postcodes: [bangladesh-geocode](https://github.com/nuhil/bangladesh-geocode) by Nuhil Mehdy, MIT licence.\n',
+);
+
+const count = (map) => Object.values(map).reduce((sum, list) => sum + list.length, 0);
+console.log(`countries ${countries.length}, regions ${count(regions)}, cities ${count(cities)}, BD areas ${count(areas)}, BD post offices ${count(postcodes)}`);
