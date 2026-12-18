@@ -7,7 +7,9 @@ import { paginated, skipTake } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from '../payments/stripe.service';
 import { syncProductStock } from '../products/stock';
-import { AdminOrderQueryDto, CreateOrderDto, MyOrdersQueryDto } from './dto/order.dto';
+import { AdminOrderQueryDto, CreateOrderDto, MyOrdersQueryDto, type ShippingAddressDto } from './dto/order.dto';
+import { LocationsService } from '../locations/locations.service';
+import { AddressesService } from '../users/addresses.service';
 import { OrderPaymentService } from './order-payment.service';
 import { adminOrderSelect, orderSelect, toAdminOrderResponse, toOrderResponse } from './order.mapper';
 
@@ -26,7 +28,44 @@ export class OrdersService {
     private readonly payments: OrderPaymentService,
     private readonly stripe: StripeService,
     private readonly config: AppConfig,
+    private readonly locations: LocationsService,
+    private readonly addresses: AddressesService,
   ) {}
+
+  /** The delivery address for an order: a saved address of the buyer's, or a new one checked against /locations. */
+  private async shippingFor(userId: string, shipping: ShippingAddressDto) {
+    if (shipping.addressId) {
+      const saved = await this.addresses.findOwn(userId, shipping.addressId);
+      if (!saved) throw new BadRequestException('That address is no longer in your address book');
+      return {
+        shippingName: saved.recipientName,
+        shippingPhone: saved.phone,
+        shippingAddress: [saved.line1, saved.line2].filter(Boolean).join(', '),
+        shippingCity: saved.cityName,
+        shippingPostal: saved.postalCode,
+        shippingCountry: saved.countryCode,
+        shippingRegion: saved.regionName,
+        shippingArea: saved.areaName,
+        shippingRegionCode: saved.regionCode,
+        shippingCityCode: saved.cityCode,
+        shippingAreaCode: saved.areaCode,
+      };
+    }
+    const location = this.locations.resolve({ ...shipping, countryCode: shipping.countryCode! });
+    return {
+      shippingName: shipping.name!,
+      shippingPhone: shipping.phone!,
+      shippingAddress: [shipping.line1, shipping.line2].filter(Boolean).join(', '),
+      shippingCity: location.cityName,
+      shippingPostal: location.postalCode,
+      shippingCountry: location.countryCode,
+      shippingRegion: location.regionName,
+      shippingArea: location.areaName,
+      shippingRegionCode: location.regionCode,
+      shippingCityCode: location.cityCode,
+      shippingAreaCode: location.areaCode,
+    };
+  }
 
   /**
    * Creates an order and its Stripe checkout.
@@ -43,6 +82,9 @@ export class OrdersService {
       });
       if (existing) return this.withCheckout(existing.id);
     }
+
+    const shipping = await this.shippingFor(user.id, dto.shipping);
+    let createdNow = false;
 
     const quantities = new Map<string, number>();
     for (const item of dto.items) quantities.set(item.variantId, (quantities.get(item.variantId) ?? 0) + item.quantity);
@@ -116,12 +158,7 @@ export class OrdersService {
             subtotal: total,
             total,
             itemCount: lines.reduce((sum, line) => sum + line.quantity, 0),
-            shippingName: dto.shipping.name,
-            shippingPhone: dto.shipping.phone,
-            shippingAddress: dto.shipping.address,
-            shippingCity: dto.shipping.city,
-            shippingPostal: dto.shipping.postalCode,
-            shippingCountry: dto.shipping.country ?? 'BD',
+            ...shipping,
             notes: dto.notes,
             expiresAt,
             items: {
@@ -142,6 +179,7 @@ export class OrdersService {
           },
           select: { id: true },
         });
+        createdNow = true;
         return order.id;
       });
     } catch (error) {
@@ -154,6 +192,13 @@ export class OrdersService {
         return this.withCheckout(existing.id);
       }
       throw error;
+    }
+
+    if (createdNow && dto.shipping.saveAddress && !dto.shipping.addressId) {
+      // A convenience: a full address book (or any other problem) must not fail the order.
+      await this.addresses
+        .create(user.id, { ...dto.shipping, recipientName: dto.shipping.name!, phone: dto.shipping.phone!, countryCode: dto.shipping.countryCode!, line1: dto.shipping.line1!, isDefault: false })
+        .catch((error: unknown) => this.logger.warn(`Address not saved after order ${orderId}: ${(error as Error).message}`));
     }
 
     return this.withCheckout(orderId);
@@ -225,6 +270,8 @@ export class OrdersService {
     const where: Prisma.OrderWhereInput = {
       status: query.status,
       paymentStatus: query.paymentStatus,
+      shippingCountry: query.country,
+      shippingRegionCode: query.region,
       ...(search && {
         OR: [
           ...(Number.isInteger(number) && number > 0 && number < 2_147_483_647 ? [{ number }] : []),
