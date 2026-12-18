@@ -4,6 +4,7 @@
   "sourceRoot": "src",
   "compilerOptions": {
     "deleteOutDir": true,
+    "assets": [{ "include": "locations/data/*.json", "watchAssets": true }],
     "plugins": [
       {
         "name": "@nestjs/swagger",
