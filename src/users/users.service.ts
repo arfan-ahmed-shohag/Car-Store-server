@@ -7,7 +7,8 @@ import { toNumber } from '../common/money';
 import { paginated, skipTake } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
-import { AdminUserQueryDto, CreateAdminDto, UpdateProfileDto } from './dto/users.dto';
+import { AdminUserQueryDto, CreateAdminDto, CustomerLocationQueryDto, UpdateProfileDto } from './dto/users.dto';
+import { LocationsService } from '../locations/locations.service';
 import { publicUserSelect, toPublicUser } from './user.mapper';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class UsersService {
     private readonly passwords: PasswordService,
     private readonly tokens: TokenService,
     private readonly uploads: UploadsService,
+    private readonly locations: LocationsService,
   ) {}
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
@@ -24,7 +26,12 @@ export class UsersService {
     try {
       const user = await this.prisma.user.update({
         where: { id: userId },
-        data: { ...dto, dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined },
+        data: {
+          ...dto,
+          dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined,
+          // Keep when consent was given, as marketing rules (GDPR and others) expect.
+          ...(dto.marketingOptIn !== undefined && { marketingOptInAt: dto.marketingOptIn ? new Date() : null }),
+        },
         select: publicUserSelect,
       });
       return toPublicUser(user);
@@ -38,16 +45,25 @@ export class UsersService {
    * query) and amounts spent from ONE grouped query for the whole page: no per-row queries.
    */
   async list(query: AdminUserQueryDto) {
+    const location: Prisma.AddressWhereInput = {
+      isDefault: true,
+      countryCode: query.country,
+      regionCode: query.region,
+      cityCode: query.city,
+    };
     const where: Prisma.UserWhereInput = {
       deletedAt: null,
       role: query.role,
       status: query.status,
+      ...(query.marketing && { marketingOptIn: query.marketing === 'true' }),
+      ...((query.country || query.region || query.city) && { addresses: { some: location } }),
       ...(query.search && {
         OR: [
           { firstName: { contains: query.search, mode: 'insensitive' } },
           { lastName: { contains: query.search, mode: 'insensitive' } },
           { email: { contains: query.search, mode: 'insensitive' } },
-          { location: { contains: query.search, mode: 'insensitive' } },
+          { phoneNumber: { contains: query.search } },
+          { addresses: { some: { isDefault: true, cityName: { contains: query.search, mode: 'insensitive' } } } },
         ],
       }),
     };
@@ -73,6 +89,32 @@ export class UsersService {
       totalSpent: spent.get(user.id) ?? { USD: 0, BDT: 0 },
     }));
     return paginated(items, total, query);
+  }
+
+  /**
+   * Where customers live, from their default addresses, for the admin's location filters:
+   * countries, or the regions of one country, or the cities of one region, with counts.
+   */
+  async customerLocations(query: CustomerLocationQueryDto) {
+    const where: Prisma.AddressWhereInput = {
+      isDefault: true,
+      user: { deletedAt: null, role: 'USER' },
+      countryCode: query.country,
+      regionCode: query.region,
+    };
+    if (query.region) {
+      const rows = await this.prisma.address.groupBy({ by: ['cityCode', 'cityName'], where, _count: { _all: true }, orderBy: { cityName: 'asc' }, take: 500 });
+      // Typed ("Other") cities have no code and cannot be filtered on.
+      return rows.filter((row) => row.cityCode).map((row) => ({ code: row.cityCode!, name: row.cityName, customers: row._count._all }));
+    }
+    if (query.country) {
+      const rows = await this.prisma.address.groupBy({ by: ['regionCode', 'regionName'], where, _count: { _all: true }, orderBy: { regionName: 'asc' }, take: 500 });
+      return rows.filter((row) => row.regionCode).map((row) => ({ code: row.regionCode!, name: row.regionName ?? row.regionCode!, customers: row._count._all }));
+    }
+    const rows = await this.prisma.address.groupBy({ by: ['countryCode'], where, _count: { _all: true }, orderBy: { countryCode: 'asc' }, take: 300 });
+    return rows
+      .map((row) => ({ code: row.countryCode, name: this.locations.countryName(row.countryCode), customers: row._count._all }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async summary() {

@@ -1,16 +1,50 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { CurrentUser, ResponseMessage, Roles, type AuthUser } from '../common/decorators';
-import { AdminUserQueryDto, CreateAdminDto, UpdateProfileDto, UpdateUserStatusDto } from './dto/users.dto';
+import { AddressDto, AdminUserQueryDto, CreateAdminDto, CustomerLocationQueryDto, UpdateProfileDto, UpdateUserStatusDto } from './dto/users.dto';
+import { AddressesService } from './addresses.service';
 import { UsersService } from './users.service';
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly addresses: AddressesService,
+  ) {}
 
   @Patch('me')
   @ResponseMessage('Your profile has been updated')
   updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
     return this.users.updateProfile(user.id, dto);
+  }
+
+  @Get('me/addresses')
+  listAddresses(@CurrentUser() user: AuthUser) {
+    return this.addresses.list(user.id);
+  }
+
+  @Post('me/addresses')
+  @ResponseMessage('Address saved')
+  createAddress(@CurrentUser() user: AuthUser, @Body() dto: AddressDto) {
+    return this.addresses.create(user.id, dto);
+  }
+
+  /** Replaces the whole address: the location parts are checked together. */
+  @Put('me/addresses/:id')
+  @ResponseMessage('Address updated')
+  updateAddress(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AddressDto) {
+    return this.addresses.update(user.id, id, dto);
+  }
+
+  @Post('me/addresses/:id/default')
+  @ResponseMessage('Default address updated')
+  setDefaultAddress(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.addresses.setDefault(user.id, id);
+  }
+
+  @Delete('me/addresses/:id')
+  @ResponseMessage('Address removed')
+  removeAddress(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.addresses.remove(user.id, id);
   }
 }
 
@@ -27,6 +61,12 @@ export class AdminUsersController {
   @Get('summary')
   summary() {
     return this.users.summary();
+  }
+
+  /** Customer counts by country, region (?country=) or city (?region=), for the list filters. */
+  @Get('locations')
+  locations(@Query() query: CustomerLocationQueryDto) {
+    return this.users.customerLocations(query);
   }
 
   @Get(':id')
