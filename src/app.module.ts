@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
 import { MailModule } from './mail/mail.module';
 import { ExchangeRateModule } from './exchange-rate/exchange-rate.module';
+import { LocationsModule } from './locations/locations.module';
 import { UsersModule } from './users/users.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { CatalogModule } from './catalog/catalog.module';
@@ -34,6 +35,7 @@ import { PrismaModule } from './prisma/prisma.module';
     }),
     MailModule,
     ExchangeRateModule,
+    LocationsModule,
     AuthModule,
     UsersModule,
     UploadsModule,
