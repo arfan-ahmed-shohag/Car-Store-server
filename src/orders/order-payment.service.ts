@@ -7,7 +7,7 @@ import { fromMinorUnits, stripeCurrency, toMinorUnits } from '../common/money';
 import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from '../payments/stripe.service';
 import { syncProductStock } from '../products/stock';
-import { formatOrderNumber } from './order.mapper';
+import { formatOrderNumber, isReopenable } from './order.mapper';
 
 type ReleaseReason = 'EXPIRED' | 'FAILED' | 'CANCELLED_BY_CUSTOMER' | 'CANCELLED_BY_ADMIN';
 
@@ -25,6 +25,9 @@ type ReleaseReason = 'EXPIRED' | 'FAILED' | 'CANCELLED_BY_CUSTOMER' | 'CANCELLED
  *     the redirect-page sync cannot apply a payment twice. Any payment that arrives for an
  *     order that is no longer awaiting payment is refunded automatically.
  *  6. Each Stripe event id is recorded and skipped when Stripe redelivers it.
+ *  7. A timed-out order can be reopened (reopenOrder) only after its old session is closed;
+ *     the new session gets a new idempotency key and replaces the stored session id, so a
+ *     late payment on the old session no longer matches and is refunded.
  */
 @Injectable()
 export class OrderPaymentService {
@@ -51,7 +54,7 @@ export class OrderPaymentService {
         expiresAt: true,
         user: { select: { email: true } },
         items: { select: { productName: true, variantName: true, imageUrl: true, unitPrice: true, quantity: true } },
-        payment: { select: { stripeCheckoutSessionId: true, stripeCheckoutUrl: true } },
+        payment: { select: { stripeCheckoutSessionId: true, stripeCheckoutUrl: true, checkoutAttempt: true } },
       },
     });
     if (order.paymentStatus !== 'UNPAID' || order.status !== 'PENDING' || !order.expiresAt || order.expiresAt <= new Date()) {
@@ -61,6 +64,7 @@ export class OrderPaymentService {
       return order.payment.stripeCheckoutUrl;
     }
 
+    const attempt = order.payment?.checkoutAttempt ?? 1;
     const clientUrl = this.config.get('CLIENT_URL');
     const imageBase = clientUrl.startsWith('https://') ? clientUrl : null; // Stripe needs public https images
     const session = await this.stripe.client.checkout.sessions.create(
@@ -88,7 +92,9 @@ export class OrderPaymentService {
           };
         }),
       },
-      { idempotencyKey: `checkout:${order.id}` },
+      // One key per attempt: retries of the same attempt get the same session; a reopened order
+      // (attempt 2, 3…) gets a fresh one. The first attempt keeps the original key format.
+      { idempotencyKey: attempt > 1 ? `checkout:${order.id}:${attempt}` : `checkout:${order.id}` },
     );
 
     // Store the session once. If another request stored one first, use that one.
@@ -205,6 +211,93 @@ export class OrderPaymentService {
       if (count === 0) return;
       await tx.payment.update({ where: { orderId }, data: { status: 'REFUNDED' } });
       await this.restock(tx, orderId);
+    });
+  }
+
+  /**
+   * Gives a customer who left checkout a second chance: an order that expired (or whose
+   * payment failed) within REOPEN_WINDOW_DAYS goes back to "awaiting payment" with its stock
+   * reserved again and a new checkout window. Refused when a car sold out, was unpublished or
+   * now costs something different, so a customer never pays an outdated price.
+   *
+   * Safe against double payment: the old session is expired (or failed) on Stripe before the
+   * order was released, the next session gets a new idempotency key, and a payment for any
+   * session other than the stored one is refunded by applyPaidSession.
+   */
+  async reopenOrder(orderId: string): Promise<void> {
+    const order = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: {
+        status: true,
+        paymentStatus: true,
+        stockReleased: true,
+        currency: true,
+        createdAt: true,
+        payment: { select: { stripeCheckoutSessionId: true } },
+        items: { select: { variantId: true, productId: true, quantity: true, unitPrice: true, productName: true, variantName: true } },
+      },
+    });
+    if (!isReopenable(order)) throw new ConflictException('This order can no longer be paid');
+
+    // If the old session somehow completed (webhook missed), apply it instead of reopening.
+    if (order.payment?.stripeCheckoutSessionId) {
+      const previous = await this.stripe.client.checkout.sessions.retrieve(order.payment.stripeCheckoutSessionId);
+      if (previous.status === 'complete' && previous.payment_status === 'paid') {
+        await this.applyPaidSession(previous);
+        throw new ConflictException('This order has already been paid. Please refresh the page.');
+      }
+      if (previous.status === 'open') await this.expireStripeSession(previous.id);
+    }
+
+    const variantIds = order.items.map((item) => item.variantId);
+    const now = new Date();
+    const [variants, deals] = await Promise.all([
+      this.prisma.productVariant.findMany({
+        where: { id: { in: variantIds }, active: true, product: { status: 'PUBLISHED' } },
+        select: { id: true, product: { select: { id: true, priceUsd: true, priceBdt: true } } },
+      }),
+      this.prisma.deal.findMany({
+        where: { productId: { in: order.items.map((item) => item.productId) }, active: true, startsAt: { lte: now }, endsAt: { gt: now } },
+        orderBy: { endsAt: 'asc' },
+        select: { productId: true, priceUsd: true, priceBdt: true },
+      }),
+    ]);
+    const variantById = new Map(variants.map((variant) => [variant.id, variant]));
+    const dealByProduct = new Map<string, (typeof deals)[number]>();
+    for (const deal of deals) if (!dealByProduct.has(deal.productId)) dealByProduct.set(deal.productId, deal);
+
+    for (const item of order.items) {
+      const variant = variantById.get(item.variantId);
+      if (!variant) throw new ConflictException(`${item.productName} (${item.variantName}) is no longer available. Please place a new order.`);
+      const source = dealByProduct.get(variant.product.id) ?? variant.product;
+      const current = order.currency === 'BDT' ? source.priceBdt : source.priceUsd;
+      if (!new Prisma.Decimal(current).equals(item.unitPrice)) {
+        throw new ConflictException(`The price of ${item.productName} has changed since you ordered. Please place a new order.`);
+      }
+    }
+
+    const expiresAt = new Date(Date.now() + this.config.get('CHECKOUT_EXPIRES_MINUTES') * 60_000);
+    await this.prisma.$transaction(async (tx) => {
+      // Conditional claim: two clicks on "Pay now" reopen (and reserve stock for) the order once.
+      const { count } = await tx.order.updateMany({
+        where: { id: orderId, status: 'CANCELLED', stockReleased: true, paymentStatus: { in: ['EXPIRED', 'FAILED'] } },
+        data: { status: 'PENDING', paymentStatus: 'UNPAID', stockReleased: false, cancelledAt: null, expiresAt },
+      });
+      if (count === 0) return;
+      for (const item of order.items) {
+        const reserved = await tx.productVariant.updateMany({
+          where: { id: item.variantId, active: true, stock: { gte: item.quantity } },
+          data: { stock: { decrement: item.quantity } },
+        });
+        if (reserved.count === 0) {
+          throw new ConflictException(`${item.productName} (${item.variantName}) has sold out. Please choose another car.`);
+        }
+      }
+      await syncProductStock(tx, order.items.map((item) => item.productId));
+      await tx.payment.update({
+        where: { orderId },
+        data: { status: 'UNPAID', stripeCheckoutSessionId: null, stripeCheckoutUrl: null, failureReason: null, checkoutAttempt: { increment: 1 } },
+      });
     });
   }
 
