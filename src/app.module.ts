@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
+import { MailModule } from './mail/mail.module';
 import { UsersModule } from './users/users.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { CatalogModule } from './catalog/catalog.module';
@@ -30,6 +31,7 @@ import { PrismaModule } from './prisma/prisma.module';
       throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
       errorMessage: 'Too many requests. Please wait a moment and try again.',
     }),
+    MailModule,
     AuthModule,
     UsersModule,
     UploadsModule,

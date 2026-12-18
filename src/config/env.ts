@@ -47,6 +47,15 @@ export const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().min(1),
   CLOUDINARY_API_SECRET: z.string().min(1),
   CLOUDINARY_FOLDER: z.string().min(1).default('autosphere'),
+
+  // Email (password reset). Leave SMTP_HOST empty in development to print reset links to the log instead.
+  SMTP_HOST: z.string().optional().transform((value) => value || undefined),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_SECURE: bool.default(false),
+  SMTP_USER: z.string().optional().transform((value) => value || undefined),
+  SMTP_PASS: z.string().optional().transform((value) => value || undefined),
+  MAIL_FROM: z.string().min(3).default('AutoSphere <no-reply@autosphere.local>'),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(10).max(120).default(30),
 });
 
 export type Env = z.infer<typeof envSchema>;
