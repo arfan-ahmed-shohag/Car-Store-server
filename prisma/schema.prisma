@@ -64,9 +64,10 @@ model User {
   updatedAt           DateTime   @updatedAt
   deletedAt           DateTime?
 
-  refreshTokens RefreshToken[]
-  orders        Order[]
-  reviews       Review[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  orders              Order[]
+  reviews             Review[]
 
   @@index([role, status])
   @@index([createdAt])
@@ -91,6 +92,22 @@ model RefreshToken {
 
   @@index([userId])
   @@index([familyId])
+  @@index([expiresAt])
+}
+
+/// One-time "forgot password" link. Only the SHA-256 of the emailed token is stored.
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  ip        String?   @db.VarChar(64)
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
   @@index([expiresAt])
 }
 
