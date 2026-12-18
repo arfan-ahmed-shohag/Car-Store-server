@@ -1,13 +1,12 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client';
+import { userConflict } from '../users/phone';
 import { AppConfig } from '../config/app-config.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { publicUserSelect, toPublicUser, type PublicUser } from '../users/user.mapper';
@@ -50,10 +49,7 @@ export class AuthService {
       });
       return this.startSession(user, context);
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('An account with this email already exists');
-      }
-      throw error;
+      throw userConflict(error) ?? error;
     }
   }
 

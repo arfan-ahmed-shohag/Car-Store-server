@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client';
+import { userConflict } from './phone';
 import { PasswordService } from '../auth/password.service';
 import { TokenService } from '../auth/token.service';
 import { toNumber } from '../common/money';
@@ -20,12 +21,16 @@ export class UsersService {
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     this.uploads.assertAllowedImageUrls([dto.avatarUrl]);
-    const user = await this.prisma.user.update({
-      where: { id: userId },
-      data: { ...dto, dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined },
-      select: publicUserSelect,
-    });
-    return toPublicUser(user);
+    try {
+      const user = await this.prisma.user.update({
+        where: { id: userId },
+        data: { ...dto, dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined },
+        select: publicUserSelect,
+      });
+      return toPublicUser(user);
+    } catch (error) {
+      throw userConflict(error) ?? error;
+    }
   }
 
   /**
@@ -128,14 +133,11 @@ export class UsersService {
       });
       return toPublicUser(user);
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('An account with this email already exists');
-      }
-      throw error;
+      throw userConflict(error) ?? error;
     }
   }
 
-  /** Soft delete: orders and reviews keep their history; the email is freed for re-use. */
+  /** Soft delete: orders and reviews keep their history; the email and phone number are freed for re-use. */
   async remove(actorId: string, id: string) {
     if (actorId === id) throw new BadRequestException('You cannot delete your own account');
     await this.prisma.user.update({
@@ -144,6 +146,7 @@ export class UsersService {
         deletedAt: new Date(),
         status: 'BLOCKED',
         email: `deleted+${id}@autosphere.invalid`,
+        phoneNumber: null,
         tokenVersion: { increment: 1 },
       },
     });
