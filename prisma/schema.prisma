@@ -392,6 +392,9 @@ model Payment {
   amountRefunded          Decimal         @default(0) @db.Decimal(14, 2)
   stripeCheckoutSessionId String?         @unique @db.VarChar(255)
   stripeCheckoutUrl       String?         @db.VarChar(1000)
+  /// Bumped each time an expired order is reopened, so every new Checkout Session gets its own
+  /// idempotency key. Only one session is ever open for an order at a time.
+  checkoutAttempt         Int             @default(1)
   stripePaymentIntentId   String?         @unique @db.VarChar(255)
   failureReason           String?         @db.VarChar(500)
   paidAt                  DateTime?
