@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AppConfig } from '../config/app-config.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { PasswordResetService } from './password-reset.service';
 import { PasswordService } from './password.service';
 import { TokenService } from './token.service';
 
@@ -27,6 +28,7 @@ import { TokenService } from './token.service';
   providers: [
     AuthService,
     PasswordService,
+    PasswordResetService,
     TokenService,
   ],
   exports: [PasswordService, TokenService],

@@ -48,3 +48,24 @@ export class ChangePasswordDto {
   @IsString() @MaxLength(PASSWORD_MAX_LENGTH) @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
   newPassword: string;
 }
+
+/** Reset tokens are 32 random bytes in base64url (43 characters). */
+const RESET_TOKEN_RULE = /^[A-Za-z0-9_-]{43}$/;
+
+export class ForgotPasswordDto {
+  @Transform(normaliseEmail) @IsEmail() @MaxLength(254)
+  email: string;
+}
+
+export class ResetTokenDto {
+  @IsString() @Matches(RESET_TOKEN_RULE, { message: 'This reset link is invalid' })
+  token: string;
+}
+
+export class ResetPasswordDto extends ResetTokenDto {
+  @IsString() @MaxLength(PASSWORD_MAX_LENGTH) @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
+  password: string;
+
+  @IsOptional() @IsString() @MaxLength(PASSWORD_MAX_LENGTH)
+  confirmPassword?: string;
+}
