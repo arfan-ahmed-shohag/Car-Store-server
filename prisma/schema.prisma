@@ -41,7 +41,7 @@ model User {
   lastName            String     @db.VarChar(50)
   /// Always stored lower-cased and trimmed.
   email               String     @unique @db.VarChar(254)
-  phoneNumber         String?    @db.VarChar(20)
+  phoneNumber         String?    @unique @db.VarChar(20)
   passwordHash        String
   role                Role       @default(USER)
   status              UserStatus @default(ACTIVE)
