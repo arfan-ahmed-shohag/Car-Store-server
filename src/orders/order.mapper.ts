@@ -56,6 +56,21 @@ type AdminOrderRow = Prisma.OrderGetPayload<{ select: typeof adminOrderSelect }>
 
 export const formatOrderNumber = (number: number) => `AS-${number}`;
 
+/** How long after placing an order a customer who left checkout can still pay for it. */
+export const REOPEN_WINDOW_DAYS = 7;
+
+/**
+ * An order whose checkout timed out (or whose payment failed) can be reopened for payment
+ * within the window. Orders the customer or an admin cancelled stay cancelled.
+ */
+export function isReopenable(order: { status: string; paymentStatus: string; createdAt: Date }): boolean {
+  return (
+    order.status === 'CANCELLED' &&
+    (order.paymentStatus === 'EXPIRED' || order.paymentStatus === 'FAILED') &&
+    order.createdAt.getTime() > Date.now() - REOPEN_WINDOW_DAYS * 24 * 60 * 60 * 1000
+  );
+}
+
 export function toOrderResponse(order: OrderRow) {
   const awaitingPayment =
     order.paymentStatus === 'UNPAID' && order.status === 'PENDING' && !!order.expiresAt && order.expiresAt > new Date();
@@ -94,7 +109,8 @@ export function toOrderResponse(order: OrderRow) {
     notes: order.notes,
     /** Present only while the customer can still pay. */
     checkoutUrl: awaitingPayment ? (order.payment?.stripeCheckoutUrl ?? null) : null,
-    canPay: awaitingPayment,
+    // Expired orders can be reopened from "Pay now" (stock is reserved again on click).
+    canPay: awaitingPayment || isReopenable(order),
     canCancel: order.paymentStatus === 'UNPAID' && order.status === 'PENDING',
     expiresAt: order.expiresAt,
     paidAt: order.paidAt,

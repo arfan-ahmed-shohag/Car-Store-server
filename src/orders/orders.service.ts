@@ -161,7 +161,8 @@ export class OrdersService {
 
   /** Re-opens checkout for an unpaid order: always the same Stripe session. */
   async pay(user: AuthUser, orderId: string) {
-    await this.assertOwner(user, orderId);
+    const order = await this.assertOwner(user, orderId);
+    if (order.status === 'CANCELLED') await this.payments.reopenOrder(orderId);
     const checkoutUrl = await this.payments.ensureCheckoutSession(orderId);
     return { checkoutUrl };
   }
