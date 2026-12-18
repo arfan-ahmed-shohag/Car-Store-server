@@ -364,6 +364,12 @@ model Order {
   shippingCity    String  @db.VarChar(80)
   shippingPostal  String? @db.VarChar(20)
   shippingCountry String  @default("BD") @db.VarChar(2)
+  /// Location snapshot (names for display, codes for filtering), copied when the order is placed.
+  shippingRegion     String? @db.VarChar(120)
+  shippingArea       String? @db.VarChar(120)
+  shippingRegionCode String? @db.VarChar(40)
+  shippingCityCode   String? @db.VarChar(40)
+  shippingAreaCode   String? @db.VarChar(40)
   notes           String? @db.VarChar(500)
 
   /// Unpaid orders hold reserved stock until this moment.
@@ -386,6 +392,7 @@ model Order {
   @@index([paymentStatus, createdAt])
   @@index([paymentStatus, expiresAt])
   @@index([createdAt])
+  @@index([shippingCountry, shippingRegionCode, shippingCityCode])
 }
 
 model OrderItem {
