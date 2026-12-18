@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -13,14 +14,19 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { PHONE_RULE, trim } from '../../auth/dto/auth.dto';
+import { LOCATION_CODE } from '../../users/dto/users.dto';
+import { normalisePhone } from '../../users/phone';
 import { PaginationQueryDto } from '../../common/pagination';
 
 const upper = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.toUpperCase() : value);
 
 export const MAX_QUANTITY_PER_ITEM = 5;
+
+const isNewAddress = (shipping: { addressId?: string }) => !shipping.addressId;
 
 export class OrderItemInputDto {
   @IsUUID()
@@ -30,24 +36,47 @@ export class OrderItemInputDto {
   quantity: number;
 }
 
+/**
+ * Where to deliver: one of the customer's saved addresses (addressId), or a new address
+ * whose location parts are codes from /locations (checked by LocationsService).
+ */
 export class ShippingAddressDto {
-  @Transform(trim) @IsString() @MinLength(2) @MaxLength(120)
-  name: string;
+  @IsOptional() @IsUUID()
+  addressId?: string;
 
-  @Transform(trim) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
-  phone: string;
+  @ValidateIf(isNewAddress) @Transform(trim) @IsString() @MinLength(2) @MaxLength(120)
+  name?: string;
 
-  @Transform(trim) @IsString() @MinLength(5) @MaxLength(300)
-  address: string;
+  @ValidateIf(isNewAddress) @Transform(normalisePhone) @Matches(PHONE_RULE, { message: 'Enter a valid phone number' })
+  phone?: string;
 
-  @Transform(trim) @IsString() @MinLength(2) @MaxLength(80)
-  city: string;
+  @ValidateIf(isNewAddress) @Transform(upper) @Matches(/^[A-Z]{2}$/, { message: 'Choose a country' })
+  countryCode?: string;
+
+  @IsOptional() @Matches(LOCATION_CODE)
+  regionCode?: string;
+
+  @IsOptional() @Matches(LOCATION_CODE)
+  cityCode?: string;
+
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(120)
+  cityName?: string;
+
+  @IsOptional() @Matches(LOCATION_CODE)
+  areaCode?: string;
 
   @IsOptional() @Transform(trim) @IsString() @MaxLength(20)
   postalCode?: string;
 
-  @IsOptional() @Transform(upper) @Matches(/^[A-Z]{2}$/, { message: 'country must be a 2-letter code' })
-  country?: string;
+  @ValidateIf(isNewAddress) @Transform(trim) @IsString() @MinLength(3) @MaxLength(200)
+  line1?: string;
+
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(200)
+  line2?: string;
+
+  /** Also save a new address to the customer's address book. */
+  @IsOptional() @IsBoolean()
+  saveAddress?: boolean;
 }
 
 /**
@@ -80,6 +109,13 @@ export class AdminOrderQueryDto extends MyOrdersQueryDto {
 
   @IsOptional() @Transform(upper) @IsIn(['UNPAID', 'PAID', 'FAILED', 'EXPIRED', 'REFUNDED', 'PARTIALLY_REFUNDED'])
   paymentStatus?: 'UNPAID' | 'PAID' | 'FAILED' | 'EXPIRED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
+
+  /** Delivery location filters (codes from /locations). */
+  @IsOptional() @Transform(upper) @Matches(/^[A-Z]{2}$/)
+  country?: string;
+
+  @IsOptional() @Matches(LOCATION_CODE)
+  region?: string;
 }
 
 export class UpdateOrderStatusDto {
