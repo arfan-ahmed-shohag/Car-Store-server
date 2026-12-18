@@ -15,6 +15,7 @@ import { ReviewsModule } from './reviews/reviews.module';
 import { ContactModule } from './contact/contact.module';
 import { ContentModule } from './content/content.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { WishlistModule } from './wishlist/wishlist.module';
 import { JwtAuthGuard, RolesGuard } from './auth/guards';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { ResponseInterceptor } from './common/response.interceptor';
@@ -38,6 +39,7 @@ import { PrismaModule } from './prisma/prisma.module';
     LocationsModule,
     AuthModule,
     UsersModule,
+    WishlistModule,
     UploadsModule,
     CatalogModule,
     ProductsModule,
