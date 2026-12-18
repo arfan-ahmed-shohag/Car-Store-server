@@ -166,7 +166,9 @@ export class CatalogService {
     const column = PRODUCT_FK_BY_GROUP[group];
     const rows = (await this.prisma.product.groupBy({
       by: [column],
-      where: { [column]: ids ? { in: ids } : { not: null } },
+      // No null filter: brandId/categoryId are required columns and Prisma rejects `not: null` on them.
+      // Rows with a null key (optional columns) are skipped below.
+      where: ids ? { [column]: { in: ids } } : undefined,
       _count: { _all: true },
     })) as unknown as (Record<string, string | null> & { _count: { _all: number } })[];
     rows.forEach((row) => row[column] && counts.set(row[column], row._count._all));
