@@ -47,12 +47,12 @@ model User {
   status              UserStatus @default(ACTIVE)
   gender              Gender?
   dateOfBirth         DateTime?  @db.Date
-  location            String?    @db.VarChar(120)
   about               String?    @db.VarChar(500)
-  district            String?    @db.VarChar(80)
-  upazila             String?    @db.VarChar(80)
-  postOffice          String?    @db.VarChar(80)
-  postalCode          String?    @db.VarChar(20)
+  /// Shown prices and checkout currency; null means "not chosen yet".
+  preferredCurrency   Currency?
+  /// Opted in to marketing emails (offers, new arrivals). Order emails do not depend on it.
+  marketingOptIn      Boolean    @default(false)
+  marketingOptInAt    DateTime?
   avatarUrl           String?    @db.VarChar(500)
   /// Brute-force protection: consecutive failed logins and the lock that follows.
   failedLoginAttempts Int        @default(0)
@@ -68,9 +68,44 @@ model User {
   passwordResetTokens PasswordResetToken[]
   orders              Order[]
   reviews             Review[]
+  addresses           Address[]
 
   @@index([role, status])
   @@index([createdAt])
+}
+
+enum AddressLabel {
+  HOME
+  WORK
+  OTHER
+}
+
+/// A saved delivery address. Location parts are codes from the bundled location data
+/// (see src/locations), stored with their names so lists never need a lookup.
+model Address {
+  id            String       @id @default(uuid()) @db.Uuid
+  userId        String       @db.Uuid
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label         AddressLabel @default(HOME)
+  recipientName String       @db.VarChar(120)
+  phone         String       @db.VarChar(20)
+  countryCode   String       @db.VarChar(2)
+  regionCode    String?      @db.VarChar(40)
+  regionName    String?      @db.VarChar(120)
+  cityCode      String?      @db.VarChar(40)
+  cityName      String       @db.VarChar(120)
+  areaCode      String?      @db.VarChar(40)
+  areaName      String?      @db.VarChar(120)
+  postalCode    String?      @db.VarChar(20)
+  line1         String       @db.VarChar(200)
+  line2         String?      @db.VarChar(200)
+  /// One default per user, kept by the service in a transaction.
+  isDefault     Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([userId, isDefault])
+  @@index([countryCode, regionCode, cityCode])
 }
 
 model RefreshToken {
