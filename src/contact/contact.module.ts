@@ -52,7 +52,7 @@ export class ContactService {
 
   async list(query: ContactQueryDto) {
     const where = { status: query.status };
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.contactMessage.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(query) }),
       this.prisma.contactMessage.count({ where }),
     ]);

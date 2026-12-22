@@ -72,7 +72,7 @@ export class UsersService {
         ? [{ firstName: 'asc' }, { lastName: 'asc' }]
         : [{ createdAt: query.sort === 'oldest' ? 'asc' : 'desc' }];
 
-    const [users, total] = await this.prisma.$transaction([
+    const [users, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
         orderBy,
@@ -118,7 +118,7 @@ export class UsersService {
   }
 
   async summary() {
-    const [total, active, blocked, admins, returning] = await this.prisma.$transaction([
+    const [total, active, blocked, admins, returning] = await Promise.all([
       this.prisma.user.count({ where: { deletedAt: null, role: 'USER' } }),
       this.prisma.user.count({ where: { deletedAt: null, role: 'USER', status: 'ACTIVE' } }),
       this.prisma.user.count({ where: { deletedAt: null, role: 'USER', status: 'BLOCKED' } }),

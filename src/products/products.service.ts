@@ -31,7 +31,7 @@ export class ProductsService {
 
   async list(query: ProductQueryDto) {
     const where = this.publicWhere(query);
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.product.findMany({ where, orderBy: this.orderBy(query.sort, query.currency), ...skipTake(query), select: productCardSelect }),
       this.prisma.product.count({ where }),
     ]);
@@ -79,7 +79,7 @@ export class ProductsService {
   async compare(ids: string[]) {
     const unique = [...new Set(ids)];
     const now = new Date();
-    const [rows, deals] = await this.prisma.$transaction([
+    const [rows, deals] = await Promise.all([
       this.prisma.product.findMany({ where: { id: { in: unique }, status: 'PUBLISHED' }, select: productDetailSelect }),
       this.prisma.deal.findMany({
         where: { productId: { in: unique }, active: true, startsAt: { lte: now }, endsAt: { gt: now } },
@@ -125,7 +125,7 @@ export class ProductsService {
         ],
       }),
     };
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.product.findMany({
         where,
         orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
@@ -169,7 +169,7 @@ export class ProductsService {
   }
 
   async adminSummary() {
-    const [total, published, drafts, lowStock, outOfStock, units] = await this.prisma.$transaction([
+    const [total, published, drafts, lowStock, outOfStock, units] = await Promise.all([
       this.prisma.product.count({ where: { status: { not: 'ARCHIVED' } } }),
       this.prisma.product.count({ where: { status: 'PUBLISHED' } }),
       this.prisma.product.count({ where: { status: 'DRAFT' } }),
