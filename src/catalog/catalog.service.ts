@@ -30,7 +30,7 @@ export class CatalogService {
 
   /** Active options for storefront filters and the product form, plus the models in use. */
   async publicOptions() {
-    const [options, models] = await this.prisma.$transaction([
+    const [options, models] = await Promise.all([
       this.prisma.catalogOption.findMany({
         where: { active: true },
         orderBy: [{ group: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }],

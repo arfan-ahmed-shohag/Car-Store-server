@@ -92,7 +92,7 @@ export class ReviewsService {
       select: { id: true, ratingAverage: true, ratingCount: true },
     });
     if (!product) throw new NotFoundException('This car is not available');
-    const [rows, total, distribution] = await this.prisma.$transaction([
+    const [rows, total, distribution] = await Promise.all([
       this.prisma.review.findMany({ where: { productId: product.id }, orderBy: { createdAt: 'desc' }, ...skipTake(query), select: reviewSelect }),
       this.prisma.review.count({ where: { productId: product.id } }),
       this.prisma.review.groupBy({ by: ['rating'], where: { productId: product.id }, orderBy: { rating: 'desc' }, _count: { rating: true } }),
@@ -134,7 +134,7 @@ export class ReviewsService {
   }
 
   async listMine(user: AuthUser, query: PaginationQueryDto) {
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.review.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'desc' }, ...skipTake(query), select: reviewSelect }),
       this.prisma.review.count({ where: { userId: user.id } }),
     ]);
@@ -152,7 +152,7 @@ export class ReviewsService {
         ],
       }),
     };
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(query), select: reviewSelect }),
       this.prisma.review.count({ where }),
     ]);

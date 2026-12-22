@@ -224,7 +224,7 @@ export class OrdersService {
 
   async listMine(user: AuthUser, query: MyOrdersQueryDto) {
     const where: Prisma.OrderWhereInput = { userId: user.id, status: query.status };
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(query), select: orderSelect }),
       this.prisma.order.count({ where }),
     ]);
@@ -283,7 +283,7 @@ export class OrdersService {
         ],
       }),
     };
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(query), select: adminOrderSelect }),
       this.prisma.order.count({ where }),
     ]);
@@ -291,7 +291,7 @@ export class OrdersService {
   }
 
   async adminSummary() {
-    const [byStatus, byPayment] = await this.prisma.$transaction([
+    const [byStatus, byPayment] = await Promise.all([
       this.prisma.order.groupBy({ by: ['status'], orderBy: { status: 'asc' }, _count: { status: true } }),
       this.prisma.order.groupBy({ by: ['paymentStatus'], orderBy: { paymentStatus: 'asc' }, _count: { paymentStatus: true } }),
     ]);
