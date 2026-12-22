@@ -11,6 +11,9 @@ generator client {
   provider     = "prisma-client"
   output       = "../src/generated/prisma"
   moduleFormat = "cjs"
+  // Load relations with SQL joins in one query instead of one query per relation:
+  // every query is a network round trip to the database, so this cuts page load time.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
