@@ -10,6 +10,7 @@ import { syncProductStock } from '../products/stock';
 import { AdminOrderQueryDto, CreateOrderDto, MyOrdersQueryDto, type ShippingAddressDto } from './dto/order.dto';
 import { LocationsService } from '../locations/locations.service';
 import { AddressesService } from '../users/addresses.service';
+import { OrderMailService } from './order-mail.service';
 import { OrderPaymentService } from './order-payment.service';
 import { adminOrderSelect, orderSelect, toAdminOrderResponse, toOrderResponse } from './order.mapper';
 
@@ -30,6 +31,7 @@ export class OrdersService {
     private readonly config: AppConfig,
     private readonly locations: LocationsService,
     private readonly addresses: AddressesService,
+    private readonly orderMail: OrderMailService,
   ) {}
 
   /** The delivery address for an order: a saved address of the buyer's, or a new one checked against /locations. */
@@ -316,6 +318,7 @@ export class OrdersService {
       data: { status, ...(status === 'DELIVERED' && { deliveredAt: new Date() }) },
     });
     if (count === 0) throw new ConflictException('This order was updated by someone else. Refresh and try again.');
+    if (status === 'SHIPPED' || status === 'DELIVERED') this.orderMail.notify(orderId, status);
     return this.adminGet(orderId);
   }
 
@@ -323,7 +326,10 @@ export class OrdersService {
     const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { paymentStatus: true, status: true } });
     if (!order) throw new NotFoundException('Order not found');
     if (order.paymentStatus === 'PAID') await this.payments.refundOrder(orderId);
-    else if (order.status === 'PENDING') await this.payments.expireOrCapture(orderId, 'CANCELLED_BY_ADMIN');
+    else if (order.status === 'PENDING') {
+      const result = await this.payments.expireOrCapture(orderId, 'CANCELLED_BY_ADMIN');
+      if (result === 'released') this.orderMail.notify(orderId, 'CANCELLED');
+    }
     else throw new ConflictException('This order cannot be cancelled');
     return this.adminGet(orderId);
   }
