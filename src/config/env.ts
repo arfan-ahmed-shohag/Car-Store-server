@@ -51,7 +51,7 @@ export const envSchema = z.object({
   CLOUDINARY_API_SECRET: z.string().min(1),
   CLOUDINARY_FOLDER: z.string().min(1).default('autosphere'),
 
-  // Email (password reset). Leave SMTP_HOST empty in development to print reset links to the log instead.
+  // Email (password reset and order updates). Leave SMTP_HOST empty in development to print emails to the log instead.
   SMTP_HOST: z.string().optional().transform((value) => value || undefined),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: bool.default(false),
