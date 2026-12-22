@@ -152,7 +152,7 @@ export class UserDashboardController {
   @Get()
   async summary(@CurrentUser() user: AuthUser) {
     const userId = user.id;
-    const [orders, byStatus, spent, reviews] = await this.prisma.$transaction([
+    const [orders, byStatus, spent, reviews] = await Promise.all([
       this.prisma.order.count({ where: { userId } }),
       this.prisma.order.groupBy({ by: ['status'], where: { userId }, orderBy: { status: 'asc' }, _count: { status: true } }),
       this.prisma.order.groupBy({ by: ['currency'], where: { userId, paymentStatus: { in: [...PAID] } }, orderBy: { currency: 'asc' }, _sum: { total: true } }),
