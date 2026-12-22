@@ -1,6 +1,7 @@
 import { Global, Injectable, Logger, Module, OnModuleDestroy } from '@nestjs/common';
 import { createTransport, type Transporter } from 'nodemailer';
 import { AppConfig } from '../config/app-config.service';
+import { escapeHtml } from '../common/html';
 
 export interface MailMessage {
   to: string;
@@ -9,8 +10,6 @@ export interface MailMessage {
   html: string;
 }
 
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
 /**
  * Sends transactional email over SMTP. Without SMTP_HOST, development prints the message
