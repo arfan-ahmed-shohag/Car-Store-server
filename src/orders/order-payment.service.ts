@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from '../payments/stripe.service';
 import { syncProductStock } from '../products/stock';
 import { formatOrderNumber, isReopenable } from './order.mapper';
+import { OrderMailService } from './order-mail.service';
 
 type ReleaseReason = 'EXPIRED' | 'FAILED' | 'CANCELLED_BY_CUSTOMER' | 'CANCELLED_BY_ADMIN';
 
@@ -38,6 +39,7 @@ export class OrderPaymentService {
     private readonly prisma: PrismaService,
     private readonly stripe: StripeService,
     private readonly config: AppConfig,
+    private readonly orderMail: OrderMailService,
   ) {}
 
   /** Returns the order's checkout URL, creating the (single) Stripe session if needed. */
@@ -156,6 +158,7 @@ export class OrderPaymentService {
 
     if (applied) {
       this.logger.log(`Order ${orderId} paid (session ${session.id})`);
+      this.orderMail.notify(order.id, 'PAID');
       return;
     }
 
@@ -203,15 +206,17 @@ export class OrderPaymentService {
       { payment_intent: order.payment.stripePaymentIntentId, metadata: { orderId } },
       { idempotencyKey: `refund:${orderId}` },
     );
-    await this.prisma.$transaction(async (tx) => {
+    const refunded = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.order.updateMany({
         where: { id: orderId, paymentStatus: 'PAID', stockReleased: false },
         data: { paymentStatus: 'REFUNDED', status: 'CANCELLED', cancelledAt: new Date(), stockReleased: true },
       });
-      if (count === 0) return;
+      if (count === 0) return false;
       await tx.payment.update({ where: { orderId }, data: { status: 'REFUNDED' } });
       await this.restock(tx, orderId);
+      return true;
     });
+    if (refunded) this.orderMail.notify(orderId, 'REFUNDED');
   }
 
   /**
