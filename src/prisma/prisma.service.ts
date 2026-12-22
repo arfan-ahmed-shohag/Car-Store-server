@@ -19,7 +19,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     const adapter = new PrismaPg({
       connectionString: config.get('DATABASE_URL'),
       max: config.get('DATABASE_POOL_MAX'),
-      idleTimeoutMillis: 30_000,
+      // Opening a connection to a remote database costs several round trips (TCP + TLS + auth),
+      // so idle connections stay open for a while instead of being rebuilt every 30 seconds.
+      idleTimeoutMillis: 300_000,
       connectionTimeoutMillis: 10_000,
     });
     // PRISMA_LOG_QUERIES=true prints every SQL statement: the quickest way to spot an N+1.
