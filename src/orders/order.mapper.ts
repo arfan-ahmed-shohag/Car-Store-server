@@ -133,6 +133,8 @@ export function toOrderResponse(order: OrderRow) {
     expiresAt: order.expiresAt,
     paidAt: order.paidAt,
     cancelledAt: order.cancelledAt,
+    // The shipping time isn't stored yet: while an order is SHIPPED, its last update is when it shipped.
+    shippedAt: order.status === 'SHIPPED' ? order.updatedAt : null,
     deliveredAt: order.deliveredAt,
     createdAt: order.createdAt,
   };
