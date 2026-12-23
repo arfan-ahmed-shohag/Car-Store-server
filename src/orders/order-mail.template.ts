@@ -1,6 +1,8 @@
 import type { Currency } from '../generated/prisma/client';
 import { escapeHtml } from '../common/html';
 import { toNumber, type DecimalLike } from '../common/money';
+import { BRAND } from '../common/brand';
+import { emailPanel, emailParagraph, emailProgress, renderEmail } from '../mail/mail-layout';
 import type { MailMessage } from '../mail/mail.module';
 import { formatOrderNumber } from './order.mapper';
 
@@ -123,46 +125,50 @@ export function orderMailMessage(
     'AutoSphere',
   ].join('\n');
 
-  const rows = items
+  const C = BRAND.colors;
+  const cell = 'padding:10px 0;border-bottom:1px solid ' + C.border;
+  const itemRows = order.items
     .map(
       (item) => `<tr>
-        <td style="padding:10px 0;border-bottom:1px solid #eee5dc;color:#211c18">${escapeHtml(item.label)}</td>
-        <td style="padding:10px 0;border-bottom:1px solid #eee5dc;color:#211c18;text-align:right;white-space:nowrap">${escapeHtml(item.total)}</td>
+        <td style="${cell};font-size:14px;color:${C.text}"><strong style="font-weight:600">${escapeHtml(item.productName)}</strong><br><span style="font-size:12px;color:${C.muted}">${escapeHtml(item.variantName)} &middot; Qty ${item.quantity}</span></td>
+        <td style="${cell};font-size:14px;color:${C.text};text-align:right;white-space:nowrap;vertical-align:top">${escapeHtml(money(item.lineTotal, order.currency))}</td>
       </tr>`,
     )
     .join('');
+  const extraRows = extras
+    .map(
+      (extra) => `<tr><td style="padding:10px 0 0;font-size:14px;color:${C.muted}">${escapeHtml(extra.label)}</td><td style="padding:10px 0 0;font-size:14px;text-align:right;color:${extra.value.startsWith('-') ? '#15803d' : C.text}">${escapeHtml(extra.value)}</td></tr>`,
+    )
+    .join('');
+  const totalLabel = cash && (event === 'CONFIRMED' || event === 'SHIPPED') ? 'To pay on delivery' : 'Total';
+  const summary = emailPanel(
+    'Order summary',
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${itemRows}${extraRows}
+      <tr><td style="padding:14px 0 2px;font-size:16px;font-weight:600;color:${C.text}">${totalLabel}</td><td style="padding:14px 0 2px;font-size:18px;font-weight:600;text-align:right;color:${C.accent}">${escapeHtml(total)}</td></tr>
+    </table>`,
+  );
+  const delivery = emailPanel(
+    'Delivering to',
+    `<p style="margin:0;font-size:14px;line-height:1.7;color:${C.text}"><strong style="font-weight:600">${escapeHtml(order.shippingName)}</strong> &middot; ${escapeHtml(order.shippingPhone)}<br><span style="color:${C.muted}">${escapeHtml(address)}</span></p>`,
+  );
+  const reached: Partial<Record<OrderMailEvent, number>> = { CONFIRMED: 1, PAID: 1, SHIPPED: 2, DELIVERED: 3 };
+  const step = reached[event];
 
-  const html = `<!DOCTYPE html>
-<html><body style="margin:0;padding:0;background:#f6f2ee">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f2ee;padding:32px 12px">
-<tr><td align="center">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:10px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#211c18">
-    <tr><td style="background:#1d1916;padding:20px 28px;color:#ffffff;font-size:20px;font-weight:bold;letter-spacing:0.5px">Auto<span style="color:#f57c1f">Sphere</span></td></tr>
-    <tr><td style="padding:28px">
-      <p style="margin:0 0 6px;color:#f57c1f;font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase">Order ${escapeHtml(number)}</p>
-      <h1 style="margin:0 0 14px;font-size:22px;line-height:1.3">${escapeHtml(copy.heading)}</h1>
-      <p style="margin:0 0 6px">Hi ${escapeHtml(name)},</p>
-      <p style="margin:0 0 20px;color:#4d4640">${escapeHtml(copy.intro)}</p>
-      ${
-        copy.showItems
-          ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">${rows}
-        ${extras.map((extra) => `<tr><td style="padding:8px 0 0;color:#756e67">${escapeHtml(extra.label)}</td><td style="padding:8px 0 0;color:#756e67;text-align:right">${escapeHtml(extra.value)}</td></tr>`).join('')}
-        <tr><td style="padding:12px 0 0;font-weight:bold">Total${cash ? ' <span style="font-weight:normal;color:#756e67">(cash on delivery)</span>' : ''}</td><td style="padding:12px 0 0;font-weight:bold;text-align:right">${escapeHtml(total)}</td></tr>
-      </table>`
-          : ''
-      }
-      ${
-        showAddress
-          ? `<p style="margin:22px 0 0;font-size:13px;color:#756e67"><strong style="color:#211c18">Delivering to</strong><br>${escapeHtml(order.shippingName)}, ${escapeHtml(order.shippingPhone)}<br>${escapeHtml(address)}</p>`
-          : ''
-      }
-      <p style="margin:26px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;background:#f57c1f;color:#ffffff;padding:12px 22px;border-radius:4px;text-decoration:none;font-weight:bold">View your order</a></p>
-    </td></tr>
-    <tr><td style="padding:16px 28px;background:#faf8f5;color:#9a918a;font-size:12px">You're receiving this email because you placed an order with AutoSphere.</td></tr>
-  </table>
-</td></tr>
-</table>
-</body></html>`;
+  const html = renderEmail({
+    clientUrl,
+    preheader: copy.intro,
+    eyebrow: `Order ${number}`,
+    heading: copy.heading,
+    body: [
+      step === undefined ? '' : emailProgress(step),
+      emailParagraph(`Hi ${name},`),
+      emailParagraph(copy.intro),
+      copy.showItems ? summary : '',
+      showAddress ? delivery : '',
+    ].join(''),
+    cta: event === 'DELIVERED' ? { label: 'Write a review', href: `${clientUrl}/user/review` } : { label: 'View your order', href: link },
+    reason: "You're receiving this email because you placed an order with AutoSphere.",
+  });
 
   return {
     to: order.user.email,
