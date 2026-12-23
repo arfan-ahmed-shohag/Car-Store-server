@@ -8,11 +8,12 @@ import { UsersModule } from '../users/users.module';
 import { AdminCheckoutSettingsController, CheckoutController } from './checkout-settings.controller';
 import { CheckoutSettingsService } from './checkout-settings.service';
 import { InvoiceController, InvoiceService } from './invoice.service';
+import { OrderTrackingController, OrderTrackingService } from './order-tracking';
 
 @Module({
   imports: [UsersModule],
-  controllers: [InvoiceController, OrdersController, AdminOrdersController, StripeWebhookController, CheckoutController, AdminCheckoutSettingsController],
-  providers: [OrdersService, InvoiceService, OrderPaymentService, OrderMailService, StripeService, CheckoutSettingsService],
+  controllers: [OrderTrackingController, InvoiceController, OrdersController, AdminOrdersController, StripeWebhookController, CheckoutController, AdminCheckoutSettingsController],
+  providers: [OrdersService, OrderTrackingService, InvoiceService, OrderPaymentService, OrderMailService, StripeService, CheckoutSettingsService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

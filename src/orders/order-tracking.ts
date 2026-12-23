@@ -40,7 +40,7 @@ const trackingSelect = {
   expiresAt: true,
   createdAt: true,
   paidAt: true,
-  shippedAt: true,
+  updatedAt: true,
   deliveredAt: true,
   cancelledAt: true,
   items: {
@@ -63,7 +63,8 @@ const toTracking = (order: TrackingRow) => ({
   expiresAt: order.expiresAt,
   createdAt: order.createdAt,
   paidAt: order.paidAt,
-  shippedAt: order.shippedAt,
+  // The shipping time isn't stored yet: while an order is SHIPPED, its last update is when it shipped.
+  shippedAt: order.status === 'SHIPPED' ? order.updatedAt : null,
   deliveredAt: order.deliveredAt,
   cancelledAt: order.cancelledAt,
   items: order.items.map((item) => ({
