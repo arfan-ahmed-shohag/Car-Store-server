@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { formatValidationErrors } from '../common/validation-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { toOptionResponse } from '../catalog/catalog.service';
 import { toNumber } from '../common/money';
@@ -133,7 +134,7 @@ export class ContentService {
     );
     const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
     if (errors.length) {
-      throw new BadRequestException(errors.flatMap((error) => Object.values(error.constraints ?? {})));
+      throw new BadRequestException(formatValidationErrors(errors));
     }
     const image = dto instanceof CtaSettingDto ? dto.image : dto.backgroundImage;
     this.uploads.assertAllowedImageUrls([image]);

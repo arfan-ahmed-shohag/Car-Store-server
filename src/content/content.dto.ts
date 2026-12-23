@@ -13,7 +13,7 @@ export class HeroSlideDto {
   @IsString() @MaxLength(500) imageUrl: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(200) imageAlt?: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(40) buttonLabel?: string;
-  @IsOptional() @Matches(INTERNAL_HREF, { message: 'href must be a storefront path such as /products' }) @MaxLength(300) href?: string;
+  @IsOptional() @Matches(INTERNAL_HREF, { message: 'The link must be a storefront path such as /products' }) @MaxLength(300) href?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(1000) sortOrder?: number;
   @IsOptional() @IsBoolean() active?: boolean;
 }
@@ -25,7 +25,7 @@ export class PromotionDto {
   @IsString() @MaxLength(500) imageUrl: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(200) imageAlt?: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(40) buttonLabel?: string;
-  @IsOptional() @Matches(INTERNAL_HREF, { message: 'href must be a storefront path such as /products' }) @MaxLength(300) href?: string;
+  @IsOptional() @Matches(INTERNAL_HREF, { message: 'The link must be a storefront path such as /products' }) @MaxLength(300) href?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(1000) sortOrder?: number;
   @IsOptional() @IsBoolean() active?: boolean;
 }
@@ -51,7 +51,7 @@ export class CtaSettingDto {
   @Transform(trim) @IsString() @MaxLength(600) description: string;
   @IsString() @MaxLength(500) image: string;
   @Transform(trim) @IsString() @MaxLength(40) buttonLabel: string;
-  @Matches(INTERNAL_HREF, { message: 'href must be a storefront path such as /contact' }) @MaxLength(300) href: string;
+  @Matches(INTERNAL_HREF, { message: 'The link must be a storefront path such as /contact' }) @MaxLength(300) href: string;
 }
 
 export const SETTING_KEYS = ['newsletter', 'cta'] as const;
