@@ -31,6 +31,8 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json prisma.config.ts ./
 COPY --chown=node:node prisma ./prisma
+# The logo used on invoices and in emails.
+COPY --chown=node:node assets ./assets
 COPY --chown=node:node docker-entrypoint.sh ./
 
 USER node
