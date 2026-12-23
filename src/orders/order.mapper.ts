@@ -1,5 +1,6 @@
 import type { Prisma } from '../generated/prisma/client';
 import { toNumber } from '../common/money';
+import { hasInvoice } from './invoice';
 
 /** One select for every order view; items and payment are batched by Prisma (no N+1). */
 export const orderSelect = {
@@ -127,6 +128,8 @@ export function toOrderResponse(order: OrderRow) {
     canCancel:
       order.paymentStatus === 'UNPAID' &&
       (order.paymentMethod === 'COD' ? order.status === 'PROCESSING' : order.status === 'PENDING'),
+    /** A PDF invoice can be downloaded (paid online, or placed for cash on delivery). */
+    hasInvoice: hasInvoice(order),
     expiresAt: order.expiresAt,
     paidAt: order.paidAt,
     cancelledAt: order.cancelledAt,
