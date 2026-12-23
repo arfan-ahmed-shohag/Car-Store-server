@@ -41,6 +41,11 @@ docker run --env-file .env -p 5000:5000 autosphere-api
 
 When the container starts, it applies pending migrations (`prisma migrate deploy`), then starts the API. Set `RUN_MIGRATIONS=false` to skip that step. The image has a health check on `/api/v1/health`.
 
+Health endpoints (public, not rate limited):
+
+- `GET /api/v1/health`: the API is up **and** the database answers within 4 s. Returns the database latency and uptime, or 503 `Database unavailable`.
+- `GET /api/v1/health/live`: the process is running. It doesn't touch the database.
+
 To deploy on Render, create a **Web Service** from this repo with **Runtime: Docker**:
 
 - **Health check path:** `/api/v1/health`. Render sets `PORT` for you.
