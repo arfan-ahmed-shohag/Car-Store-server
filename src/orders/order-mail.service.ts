@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AppConfig } from '../config/app-config.service';
 import { MailService } from '../mail/mail.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { InvoiceService } from './invoice.service';
 import { orderMailMessage, type OrderMailEvent } from './order-mail.template';
 
 export type { OrderMailEvent };
@@ -18,6 +19,7 @@ export class OrderMailService {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly config: AppConfig,
+    private readonly invoices: InvoiceService,
   ) {}
 
   /** Fire and forget: errors are logged, never thrown to the caller. */
@@ -61,8 +63,15 @@ export class OrderMailService {
       },
     });
     if (!order) return;
-    await this.mail.send(
-      orderMailMessage(order, event, this.config.get('CLIENT_URL')),
-    );
+    const message = orderMailMessage(order, event, this.config.get('CLIENT_URL'));
+    // The confirmation emails carry the invoice, so the customer keeps proof of the order.
+    if (event === 'PAID' || event === 'CONFIRMED') {
+      const invoice = await this.invoices.render(orderId).catch((error: unknown) => {
+        this.logger.warn(`Could not attach the invoice for order ${orderId}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
+      if (invoice) message.attachments = [{ filename: invoice.fileName, content: invoice.content, contentType: 'application/pdf' }];
+    }
+    await this.mail.send(message);
   }
 }

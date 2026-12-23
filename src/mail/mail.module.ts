@@ -8,6 +8,7 @@ export interface MailMessage {
   subject: string;
   text: string;
   html: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 
@@ -46,7 +47,7 @@ export class MailService implements OnModuleDestroy {
       if (this.config.isProduction) {
         this.logger.error(`Email to ${message.to} was not sent because SMTP is not configured.`);
       } else {
-        this.logger.log(`[dev email] To: ${message.to}\nSubject: ${message.subject}\n\n${message.text}`);
+        this.logger.log(`[dev email] To: ${message.to}\nSubject: ${message.subject}\n\n${message.text}${message.attachments?.length ? `\n\n[attached: ${message.attachments.map((file) => file.filename).join(', ')}]` : ''}`);
       }
       return;
     }
