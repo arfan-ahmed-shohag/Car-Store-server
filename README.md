@@ -32,6 +32,24 @@ Stripe accepts at most 999,999.99 per charge in USD or BDT. Larger orders are re
 
 Admins upload images from the browser straight to Cloudinary using a signature from `GET /admin/uploads/signature?folder=products`. The API stores only URLs, and accepts only URLs from `res.cloudinary.com/<cloud>/…/<CLOUDINARY_FOLDER>/…` (or bundled `/images/...` storefront files).
 
+## Docker and Render
+
+```bash
+docker build -t autosphere-api .
+docker run --env-file .env -p 5000:5000 autosphere-api
+```
+
+When the container starts, it applies pending migrations (`prisma migrate deploy`), then starts the API. Set `RUN_MIGRATIONS=false` to skip that step. The image has a health check on `/api/v1/health`.
+
+To deploy on Render, create a **Web Service** from this repo with **Runtime: Docker**:
+
+- **Health check path:** `/api/v1/health`. Render sets `PORT` for you.
+- **Environment variables:** everything in `.env.example`, plus:
+  - `NODE_ENV=production`
+  - `TRUST_PROXY=1` (Render runs a proxy in front of the app)
+  - `CLIENT_URL` and `CORS_ORIGINS` set to the storefront URL, for example `https://autosphere-web.onrender.com`
+- **Stripe:** point the webhook at `https://<service>.onrender.com/api/v1/payments/stripe/webhook`.
+
 ## Response format
 
 ```json
