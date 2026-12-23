@@ -29,7 +29,10 @@ export const envSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
   JWT_ACCESS_TTL: z.string().default('15m'),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
-  COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  // Unset means "none" when COOKIE_SECURE is on (an HTTPS deploy whose storefront is on another
+  // site, e.g. two *.onrender.com hosts) and "lax" otherwise. With "lax" the browser never sends
+  // the refresh cookie to a cross-site API, so every session dies when the access token expires.
+  COOKIE_SAMESITE: z.preprocess((value) => value || undefined, z.enum(['lax', 'strict', 'none']).optional()),
   COOKIE_SECURE: bool.default(false),
   COOKIE_DOMAIN: z
     .string()
@@ -61,7 +64,7 @@ export const envSchema = z.object({
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(10).max(120).default(30),
 });
 
-export type Env = z.infer<typeof envSchema>;
+export type Env = Omit<z.infer<typeof envSchema>, 'COOKIE_SAMESITE'> & { COOKIE_SAMESITE: 'lax' | 'strict' | 'none' };
 
 export function validateEnv(raw: Record<string, unknown>): Env {
   const parsed = envSchema.safeParse(raw);
@@ -71,8 +74,12 @@ export function validateEnv(raw: Record<string, unknown>): Env {
       .join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
-  if (parsed.data.COOKIE_SAMESITE === 'none' && !parsed.data.COOKIE_SECURE) {
+  const env = {
+    ...parsed.data,
+    COOKIE_SAMESITE: parsed.data.COOKIE_SAMESITE ?? (parsed.data.COOKIE_SECURE ? 'none' : 'lax'),
+  } as const;
+  if (env.COOKIE_SAMESITE === 'none' && !env.COOKIE_SECURE) {
     throw new Error('COOKIE_SAMESITE=none requires COOKIE_SECURE=true (browsers reject it otherwise).');
   }
-  return parsed.data;
+  return env;
 }
