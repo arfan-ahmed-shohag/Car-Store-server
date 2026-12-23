@@ -2,12 +2,14 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { Prisma, type OrderStatus } from '../generated/prisma/client';
 import type { AuthUser } from '../common/decorators';
 import { AppConfig } from '../config/app-config.service';
-import { STRIPE_MAX_MINOR_AMOUNT, toDecimal, toMinorUnits } from '../common/money';
+import { STRIPE_MAX_MINOR_AMOUNT, toDecimal, toMinorUnits, toNumber } from '../common/money';
 import { paginated, skipTake } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from '../payments/stripe.service';
 import { syncProductStock } from '../products/stock';
-import { AdminOrderQueryDto, CreateOrderDto, MyOrdersQueryDto, type ShippingAddressDto } from './dto/order.dto';
+import { AdminOrderQueryDto, CreateOrderDto, MyOrdersQueryDto, QuoteOrderDto, type ShippingAddressDto } from './dto/order.dto';
+import { CheckoutSettingsService } from './checkout-settings.service';
+import { couponDiscount, CouponRejected, deliveryFee } from './pricing';
 import { LocationsService } from '../locations/locations.service';
 import { AddressesService } from '../users/addresses.service';
 import { OrderMailService } from './order-mail.service';
@@ -32,6 +34,7 @@ export class OrdersService {
     private readonly locations: LocationsService,
     private readonly addresses: AddressesService,
     private readonly orderMail: OrderMailService,
+    private readonly checkoutSettings: CheckoutSettingsService,
   ) {}
 
   /** The delivery address for an order: a saved address of the buyer's, or a new one checked against /locations. */
@@ -70,10 +73,109 @@ export class OrdersService {
   }
 
   /**
-   * Creates an order and its Stripe checkout.
-   * - Prices come from the database (and any running deal), never from the client.
+   * Prices an order on the server, the only place totals are worked out: database prices (and
+   * any running deal), the coupon, and the delivery fee. The client sends ids, quantities, a
+   * coupon code and a payment method, never an amount.
+   */
+  private async price(userId: string, dto: QuoteOrderDto) {
+    const quantities = new Map<string, number>();
+    for (const item of dto.items) quantities.set(item.variantId, (quantities.get(item.variantId) ?? 0) + item.quantity);
+
+    const now = new Date();
+    const [variants, settings, coupon] = await Promise.all([
+      this.prisma.productVariant.findMany({
+        where: { id: { in: [...quantities.keys()] }, active: true, product: { status: 'PUBLISHED' } },
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          stock: true,
+          productId: true,
+          color: { select: { colorHex: true } },
+          images: { orderBy: { sortOrder: 'asc' }, take: 1, select: { url: true } },
+          product: { select: { name: true, priceUsd: true, priceBdt: true } },
+        },
+      }),
+      this.checkoutSettings.get(),
+      dto.couponCode
+        ? this.prisma.coupon.findUnique({ where: { code: dto.couponCode }, include: { product: { select: { name: true } } } })
+        : null,
+    ]);
+    if (variants.length !== quantities.size) throw new BadRequestException('One or more cars in your cart are no longer available');
+
+    const deals = await this.prisma.deal.findMany({
+      where: { productId: { in: variants.map((variant) => variant.productId) }, active: true, startsAt: { lte: now }, endsAt: { gt: now } },
+      orderBy: { endsAt: 'asc' },
+      select: { productId: true, priceUsd: true, priceBdt: true },
+    });
+    const dealByProduct = new Map<string, (typeof deals)[number]>();
+    for (const deal of deals) if (!dealByProduct.has(deal.productId)) dealByProduct.set(deal.productId, deal);
+
+    const lines = variants.map((variant) => {
+      const quantity = quantities.get(variant.id)!;
+      if (variant.stock < quantity) throw new ConflictException(`${variant.product.name} (${variant.name}) has only ${variant.stock} left`);
+      const source = dealByProduct.get(variant.productId) ?? variant.product;
+      const unitPrice = dto.currency === 'BDT' ? source.priceBdt : source.priceUsd;
+      return { variant, quantity, unitPrice, lineTotal: toDecimal(unitPrice).mul(quantity) };
+    });
+    const subtotal = lines.reduce((sum, line) => sum.add(line.lineTotal), toDecimal(0));
+
+    let discount = toDecimal(0);
+    if (dto.couponCode) {
+      if (!coupon) throw new BadRequestException('This coupon code is not valid');
+      const usedByCustomer =
+        coupon.perUserLimit === null ? 0 : await this.prisma.order.count({ where: { couponId: coupon.id, userId, status: { not: 'CANCELLED' } } });
+      const priced = lines.map((line) => ({ productId: line.variant.productId, productName: line.variant.product.name, lineTotal: line.lineTotal }));
+      try {
+        discount = couponDiscount(coupon, dto.currency, priced, usedByCustomer, now);
+      } catch (error) {
+        if (error instanceof CouponRejected) throw new BadRequestException(error.message);
+        throw error;
+      }
+    }
+
+    const fee = deliveryFee(settings, dto.currency, subtotal.sub(discount));
+    const total = subtotal.sub(discount).add(fee);
+    return {
+      lines,
+      subtotal,
+      discount,
+      deliveryFee: fee,
+      total,
+      coupon: dto.couponCode ? coupon : null,
+      settings,
+      method: dto.paymentMethod ?? 'STRIPE',
+      onlineAvailable: toMinorUnits(total, dto.currency) <= STRIPE_MAX_MINOR_AMOUNT,
+    };
+  }
+
+  /** The checkout summary, priced exactly as placing the order would price it. */
+  async quote(user: AuthUser, dto: QuoteOrderDto) {
+    const priced = await this.price(user.id, dto);
+    const freeOver = dto.currency === 'BDT' ? priced.settings.freeDeliveryOverBdt : priced.settings.freeDeliveryOverUsd;
+    return {
+      currency: dto.currency,
+      itemCount: priced.lines.reduce((sum, line) => sum + line.quantity, 0),
+      subtotal: toNumber(priced.subtotal)!,
+      discount: toNumber(priced.discount)!,
+      deliveryFee: toNumber(priced.deliveryFee)!,
+      total: toNumber(priced.total)!,
+      coupon: priced.coupon && {
+        code: priced.coupon.code,
+        description: priced.coupon.description,
+        productName: priced.coupon.product?.name ?? null,
+      },
+      freeDeliveryOver: freeOver,
+      paymentMethods: { STRIPE: priced.onlineAvailable, COD: priced.settings.codEnabled },
+    };
+  }
+
+  /**
+   * Places an order: Stripe orders wait for payment, cash-on-delivery orders go straight to
+   * processing.
+   * - Totals come from price() (database prices, coupon and delivery), never from the client.
    * - Stock is reserved with an atomic conditional decrement, so two buyers can never
-   *   both get the last car.
+   *   both get the last car. A coupon use is claimed the same way, within its limits.
    * - The Idempotency-Key header makes a double-submitted checkout return the same order.
    */
   async create(user: AuthUser, dto: CreateOrderDto, idempotencyKey?: string) {
@@ -85,51 +187,21 @@ export class OrdersService {
       if (existing) return this.withCheckout(existing.id);
     }
 
-    const shipping = await this.shippingFor(user.id, dto.shipping);
-    let createdNow = false;
-
-    const quantities = new Map<string, number>();
-    for (const item of dto.items) quantities.set(item.variantId, (quantities.get(item.variantId) ?? 0) + item.quantity);
-
-    const variants = await this.prisma.productVariant.findMany({
-      where: { id: { in: [...quantities.keys()] }, active: true, product: { status: 'PUBLISHED' } },
-      select: {
-        id: true,
-        name: true,
-        sku: true,
-        stock: true,
-        productId: true,
-        color: { select: { colorHex: true } },
-        images: { orderBy: { sortOrder: 'asc' }, take: 1, select: { url: true } },
-        product: { select: { name: true, priceUsd: true, priceBdt: true } },
-      },
-    });
-    if (variants.length !== quantities.size) throw new BadRequestException('One or more cars in your cart are no longer available');
-
-    const now = new Date();
-    const deals = await this.prisma.deal.findMany({
-      where: { productId: { in: variants.map((variant) => variant.productId) }, active: true, startsAt: { lte: now }, endsAt: { gt: now } },
-      orderBy: { endsAt: 'asc' },
-      select: { productId: true, priceUsd: true, priceBdt: true },
-    });
-    const dealByProduct = new Map(deals.map((deal) => [deal.productId, deal]));
-
-    const lines = variants.map((variant) => {
-      const quantity = quantities.get(variant.id)!;
-      if (variant.stock < quantity) throw new ConflictException(`${variant.product.name} (${variant.name}) has only ${variant.stock} left`);
-      const deal = dealByProduct.get(variant.productId);
-      const source = deal ?? variant.product;
-      const unitPrice = dto.currency === 'BDT' ? source.priceBdt : source.priceUsd;
-      return { variant, quantity, unitPrice, lineTotal: toDecimal(unitPrice).mul(quantity) };
-    });
-    const total = lines.reduce((sum, line) => sum.add(line.lineTotal), toDecimal(0));
-    if (toMinorUnits(total, dto.currency) > STRIPE_MAX_MINOR_AMOUNT) {
+    const [shipping, priced] = await Promise.all([this.shippingFor(user.id, dto.shipping), this.price(user.id, dto)]);
+    const { lines, coupon, method } = priced;
+    const symbol = dto.currency === 'BDT' ? '৳' : '$';
+    if (method === 'COD' && !priced.settings.codEnabled) {
+      throw new BadRequestException('Cash on delivery is not available right now. Please pay online.');
+    }
+    if (method === 'STRIPE' && !priced.onlineAvailable) {
       throw new BadRequestException(
-        `Online payment is limited to ${dto.currency === 'BDT' ? '৳' : '$'}999,999.99 per order. Please contact us to complete this purchase.`,
+        `Online payment is limited to ${symbol}999,999.99 per order. ${priced.settings.codEnabled ? 'Choose cash on delivery instead, or contact us.' : 'Please contact us to complete this purchase.'}`,
       );
     }
 
-    const expiresAt = new Date(Date.now() + this.config.get('CHECKOUT_EXPIRES_MINUTES') * 60_000);
+    const cod = method === 'COD';
+    const expiresAt = cod ? null : new Date(Date.now() + this.config.get('CHECKOUT_EXPIRES_MINUTES') * 60_000);
+    let createdNow = false;
     let orderId: string;
     try {
       orderId = await this.prisma.$transaction(async (tx) => {
@@ -143,6 +215,7 @@ export class OrdersService {
           });
           if (existing) return existing.id;
         }
+        if (coupon) await this.payments.claimCoupon(tx, coupon.id, coupon.perUserLimit, user.id);
         for (const line of lines) {
           const { count } = await tx.productVariant.updateMany({
             where: { id: line.variant.id, active: true, stock: { gte: line.quantity } },
@@ -157,8 +230,15 @@ export class OrdersService {
             userId: user.id,
             idempotencyKey,
             currency: dto.currency,
-            subtotal: total,
-            total,
+            paymentMethod: method,
+            // Cash orders need no payment step: they are confirmed and go to fulfilment.
+            status: cod ? 'PROCESSING' : 'PENDING',
+            subtotal: priced.subtotal,
+            discount: priced.discount,
+            deliveryFee: priced.deliveryFee,
+            total: priced.total,
+            couponId: coupon?.id,
+            couponCode: coupon?.code,
             itemCount: lines.reduce((sum, line) => sum + line.quantity, 0),
             ...shipping,
             notes: dto.notes,
@@ -177,7 +257,7 @@ export class OrdersService {
                 lineTotal: line.lineTotal,
               })),
             },
-            payment: { create: { currency: dto.currency, amount: total } },
+            payment: { create: { provider: cod ? 'COD' : 'STRIPE', currency: dto.currency, amount: priced.total } },
           },
           select: { id: true },
         });
@@ -202,6 +282,7 @@ export class OrdersService {
         .create(user.id, { ...dto.shipping, recipientName: dto.shipping.name!, phone: dto.shipping.phone!, countryCode: dto.shipping.countryCode!, line1: dto.shipping.line1!, isDefault: false })
         .catch((error: unknown) => this.logger.warn(`Address not saved after order ${orderId}: ${(error as Error).message}`));
     }
+    if (createdNow && cod) this.orderMail.notify(orderId, 'CONFIRMED');
 
     return this.withCheckout(orderId);
   }
@@ -209,6 +290,7 @@ export class OrdersService {
   /** Re-opens checkout for an unpaid order: always the same Stripe session. */
   async pay(user: AuthUser, orderId: string) {
     const order = await this.assertOwner(user, orderId);
+    if (order.paymentMethod === 'COD') throw new ConflictException('This order is paid in cash on delivery');
     if (order.status === 'CANCELLED') await this.payments.reopenOrder(orderId);
     const checkoutUrl = await this.payments.ensureCheckoutSession(orderId);
     return { checkoutUrl };
@@ -216,6 +298,14 @@ export class OrdersService {
 
   async cancel(user: AuthUser, orderId: string) {
     const order = await this.assertOwner(user, orderId);
+    // A cash order can be cancelled until it ships; nothing has been paid yet.
+    if (order.paymentMethod === 'COD') {
+      if (order.paymentStatus !== 'UNPAID' || order.status !== 'PROCESSING') {
+        throw new ConflictException('This order has already shipped, so it can no longer be cancelled. Please contact us.');
+      }
+      await this.payments.releaseOrder(orderId, 'CANCELLED_BY_CUSTOMER');
+      return this.findForUser(user, orderId);
+    }
     if (order.paymentStatus !== 'UNPAID' || order.status !== 'PENDING') {
       throw new ConflictException('Only orders awaiting payment can be cancelled. Contact us about paid orders.');
     }
@@ -272,6 +362,7 @@ export class OrdersService {
     const where: Prisma.OrderWhereInput = {
       status: query.status,
       paymentStatus: query.paymentStatus,
+      paymentMethod: query.paymentMethod,
       shippingCountry: query.country,
       shippingRegionCode: query.region,
       ...(search && {
@@ -307,15 +398,35 @@ export class OrdersService {
   }
 
   async updateStatus(orderId: string, status: 'PROCESSING' | 'SHIPPED' | 'DELIVERED') {
-    const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { status: true, paymentStatus: true } });
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { status: true, paymentStatus: true, paymentMethod: true, items: { select: { productId: true, quantity: true } } },
+    });
     if (!order) throw new NotFoundException('Order not found');
-    if (order.paymentStatus !== 'PAID') throw new ConflictException('Only paid orders can move through fulfilment');
+    // Cash orders are fulfilled before they are paid: the cash is collected on delivery.
+    const cashDue = order.paymentMethod === 'COD' && order.paymentStatus === 'UNPAID';
+    if (order.paymentStatus !== 'PAID' && !cashDue) throw new ConflictException('Only paid orders can move through fulfilment');
     if (!NEXT_STATUS[order.status]?.includes(status)) {
       throw new ConflictException(`An order that is ${order.status.toLowerCase()} cannot become ${status.toLowerCase()}`);
     }
-    const { count } = await this.prisma.order.updateMany({
-      where: { id: orderId, status: order.status }, // optimistic check against concurrent edits
-      data: { status, ...(status === 'DELIVERED' && { deliveredAt: new Date() }) },
+    const now = new Date();
+    const collected = cashDue && status === 'DELIVERED';
+    const count = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.order.updateMany({
+        where: { id: orderId, status: order.status, paymentStatus: order.paymentStatus }, // optimistic check against concurrent edits
+        data: {
+          status,
+          ...(status === 'DELIVERED' && { deliveredAt: now }),
+          // Delivering a cash order means the cash was collected.
+          ...(collected && { paymentStatus: 'PAID', paidAt: now }),
+        },
+      });
+      if (updated.count === 0 || !collected) return updated.count;
+      await tx.payment.update({ where: { orderId }, data: { status: 'PAID', paidAt: now } });
+      for (const item of order.items) {
+        await tx.product.update({ where: { id: item.productId }, data: { soldCount: { increment: item.quantity } } });
+      }
+      return updated.count;
     });
     if (count === 0) throw new ConflictException('This order was updated by someone else. Refresh and try again.');
     if (status === 'SHIPPED' || status === 'DELIVERED') this.orderMail.notify(orderId, status);
@@ -323,8 +434,17 @@ export class OrdersService {
   }
 
   async adminCancel(orderId: string) {
-    const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { paymentStatus: true, status: true } });
+    const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { paymentStatus: true, status: true, paymentMethod: true } });
     if (!order) throw new NotFoundException('Order not found');
+    if (order.paymentMethod === 'COD' && order.paymentStatus === 'UNPAID') {
+      // Not delivered yet (or refused at the door): nothing was paid, so just release the car.
+      if (order.status === 'DELIVERED' || order.status === 'CANCELLED') throw new ConflictException('This order cannot be cancelled');
+      if (await this.payments.releaseOrder(orderId, 'CANCELLED_BY_ADMIN')) this.orderMail.notify(orderId, 'CANCELLED');
+      return this.adminGet(orderId);
+    }
+    if (order.paymentMethod === 'COD' && order.paymentStatus === 'PAID') {
+      throw new ConflictException('This order was paid in cash. Refund the customer directly and handle it as a return.');
+    }
     if (order.paymentStatus === 'PAID') await this.payments.refundOrder(orderId);
     else if (order.status === 'PENDING') {
       const result = await this.payments.expireOrCapture(orderId, 'CANCELLED_BY_ADMIN');
@@ -335,6 +455,9 @@ export class OrdersService {
   }
 
   private async withCheckout(orderId: string) {
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: orderSelect });
+    // Cash orders have no online payment step.
+    if (order.paymentMethod === 'COD') return { order: toOrderResponse(order), checkoutUrl: null };
     let checkoutUrl: string | null = null;
     try {
       checkoutUrl = await this.payments.ensureCheckoutSession(orderId);
@@ -342,12 +465,11 @@ export class OrdersService {
       // The order (and its reservation) stands; the customer can retry payment from My Orders.
       this.logger.error(`Checkout session for order ${orderId} failed: ${(error as Error).message}`);
     }
-    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: orderSelect });
     return { order: toOrderResponse(order), checkoutUrl };
   }
 
   private async assertOwner(user: AuthUser, orderId: string) {
-    const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { userId: true, status: true, paymentStatus: true } });
+    const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { userId: true, status: true, paymentStatus: true, paymentMethod: true } });
     if (!order || order.userId !== user.id) throw new NotFoundException('Order not found');
     return order;
   }
