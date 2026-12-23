@@ -105,7 +105,7 @@ export class InvoiceService {
     const owner = await this.prisma.order.findUnique({ where: { id: orderId }, select: { userId: true } });
     if (!owner || (user && owner.userId !== user.id)) throw new NotFoundException('Order not found');
     const file = await this.render(orderId);
-    if (!file) throw new ConflictException('The invoice is ready once the order is paid or placed for cash on delivery.');
+    if (!file) throw new ConflictException('There is no invoice for this order: it was not paid, or it was cancelled before payment.');
     return new StreamableFile(file.content, {
       type: 'application/pdf',
       disposition: `attachment; filename="${file.fileName}"`,

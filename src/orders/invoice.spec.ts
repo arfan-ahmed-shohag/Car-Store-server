@@ -1,10 +1,13 @@
 import { hasInvoice, invoiceFileName, invoiceMoney, renderInvoice } from './invoice';
 
 describe('invoices', () => {
-  it('exists for cash-on-delivery orders and paid online orders only', () => {
-    expect(hasInvoice({ paymentMethod: 'COD', paidAt: null })).toBe(true);
-    expect(hasInvoice({ paymentMethod: 'STRIPE', paidAt: new Date() })).toBe(true);
-    expect(hasInvoice({ paymentMethod: 'STRIPE', paidAt: null })).toBe(false);
+  it('exists for paid orders and cash-on-delivery orders that are going ahead', () => {
+    expect(hasInvoice({ paymentMethod: 'COD', status: 'PROCESSING', paidAt: null })).toBe(true);
+    expect(hasInvoice({ paymentMethod: 'COD', status: 'CANCELLED', paidAt: null })).toBe(false);
+    expect(hasInvoice({ paymentMethod: 'STRIPE', status: 'PROCESSING', paidAt: new Date() })).toBe(true);
+    // Refunded orders keep their invoice (marked refunded).
+    expect(hasInvoice({ paymentMethod: 'STRIPE', status: 'CANCELLED', paidAt: new Date() })).toBe(true);
+    expect(hasInvoice({ paymentMethod: 'STRIPE', status: 'PENDING', paidAt: null })).toBe(false);
   });
 
   it('writes amounts the built-in PDF fonts can show', () => {

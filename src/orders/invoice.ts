@@ -29,9 +29,12 @@ export interface InvoiceData {
   items: { name: string; variant: string; sku: string; quantity: number; unitPrice: number; lineTotal: number }[];
 }
 
-/** An invoice exists once the order is confirmed: paid online, or placed for cash on delivery. */
-export const hasInvoice = (order: { paymentMethod: string; paidAt: Date | null }) =>
-  order.paymentMethod === 'COD' || order.paidAt !== null;
+/**
+ * An invoice exists once money changed hands or is owed: the order was paid (online or in
+ * cash), or it is a cash-on-delivery order that is still going ahead.
+ */
+export const hasInvoice = (order: { paymentMethod: string; status: string; paidAt: Date | null }) =>
+  order.paidAt !== null || (order.paymentMethod === 'COD' && order.status !== 'CANCELLED');
 
 export const invoiceNumber = (orderNumber: string) => `INV-${orderNumber}`;
 export const invoiceFileName = (orderNumber: string) => `AutoSphere-Invoice-${orderNumber}.pdf`;
