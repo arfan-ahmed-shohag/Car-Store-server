@@ -2,6 +2,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Delete,
   Get,
   Injectable,
@@ -22,6 +23,10 @@ import { CurrentUser, Public, ResponseMessage, Roles, type AuthUser } from '../c
 import { paginated, PaginationQueryDto, skipTake } from '../common/pagination';
 import { UUID_RE } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
+import { formatOrderNumber } from '../orders/order.mapper';
+
+/** Cars waiting for a review shown at once on the dashboard. */
+const PENDING_LIMIT = 20;
 
 class ReviewInputDto {
   @Type(() => Number) @IsInt() @Min(1) @Max(5)
@@ -108,17 +113,67 @@ export class ReviewsService {
     });
   }
 
+  /**
+   * Whether this customer may review the car: only after one of their orders containing it
+   * was delivered, and once per car (later changes go through edit).
+   */
+  async eligibility(user: AuthUser, productId: string) {
+    const [delivered, ordered, review] = await Promise.all([
+      this.prisma.orderItem.findFirst({ where: { productId, order: { userId: user.id, status: 'DELIVERED' } }, select: { id: true } }),
+      this.prisma.orderItem.findFirst({
+        where: { productId, order: { userId: user.id, status: { in: ['PROCESSING', 'SHIPPED'] } } },
+        select: { id: true },
+      }),
+      this.prisma.review.findUnique({ where: { productId_userId: { productId, userId: user.id } }, select: { id: true } }),
+    ]);
+    const reason = review ? 'ALREADY_REVIEWED' : delivered ? null : ordered ? 'NOT_DELIVERED' : 'NOT_PURCHASED';
+    return { canReview: reason === null, reason, reviewId: review?.id ?? null };
+  }
+
+  /** Cars from the customer's delivered orders that they haven't reviewed yet, newest delivery first. */
+  async pending(user: AuthUser) {
+    const items = await this.prisma.orderItem.findMany({
+      where: {
+        order: { userId: user.id, status: 'DELIVERED' },
+        product: { status: 'PUBLISHED', reviews: { none: { userId: user.id } } },
+      },
+      orderBy: [{ order: { deliveredAt: 'desc' } }, { id: 'asc' }],
+      take: 100,
+      select: {
+        productId: true,
+        productName: true,
+        variantName: true,
+        imageUrl: true,
+        product: { select: { slug: true } },
+        order: { select: { number: true, deliveredAt: true } },
+      },
+    });
+    const seen = new Set<string>();
+    return items
+      .filter((item) => !seen.has(item.productId) && seen.add(item.productId))
+      .slice(0, PENDING_LIMIT)
+      .map((item) => ({
+        productId: item.productId,
+        productSlug: item.product.slug,
+        name: item.productName,
+        variantName: item.variantName,
+        image: item.imageUrl,
+        orderNumber: formatOrderNumber(item.order.number),
+        deliveredAt: item.order.deliveredAt,
+      }));
+  }
+
   async create(user: AuthUser, productId: string, dto: ReviewInputDto) {
     const product = await this.prisma.product.findFirst({ where: { id: productId, status: 'PUBLISHED' }, select: { id: true } });
     if (!product) throw new NotFoundException('This car is not available');
-    const purchased = await this.prisma.orderItem.findFirst({
-      where: { productId, order: { userId: user.id, paymentStatus: 'PAID' } },
-      select: { id: true },
-    });
+    const { reason } = await this.eligibility(user, productId);
+    if (reason === 'ALREADY_REVIEWED') throw new ConflictException('You have already reviewed this car. Edit your review instead.');
+    if (reason === 'NOT_DELIVERED') throw new ForbiddenException('You can review this car once it has been delivered to you.');
+    if (reason === 'NOT_PURCHASED') throw new ForbiddenException('Only customers who have bought and received this car can review it.');
     try {
       const review = await this.prisma.$transaction(async (tx) => {
         const created = await tx.review.create({
-          data: { productId, userId: user.id, rating: dto.rating, comment: dto.comment, isVerifiedPurchase: !!purchased },
+          data: { productId, userId: user.id, rating: dto.rating, comment: dto.comment, isVerifiedPurchase: true },
           select: reviewSelect,
         });
         await this.syncRating(tx, productId);
@@ -206,6 +261,16 @@ export class ReviewsController {
   @ResponseMessage('Thanks for your review')
   create(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReviewInputDto) {
     return this.reviews.create(user, id, dto);
+  }
+
+  @Get('products/:id/reviews/eligibility')
+  eligibility(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.reviews.eligibility(user, id);
+  }
+
+  @Get('reviews/pending')
+  pending(@CurrentUser() user: AuthUser) {
+    return this.reviews.pending(user);
   }
 
   @Get('reviews/my')
