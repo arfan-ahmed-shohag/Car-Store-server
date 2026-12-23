@@ -264,6 +264,7 @@ model Product {
   reviews      Review[]
   orderItems   OrderItem[]
   deals        Deal[]
+  coupons      Coupon[]
   wishlistedBy WishlistItem[]
 
   @@index([status, createdAt])
@@ -356,9 +357,16 @@ model Order {
   status        OrderStatus   @default(PENDING)
   paymentStatus PaymentStatus @default(UNPAID)
   currency      Currency
+  paymentMethod PaymentMethod @default(STRIPE)
+  /// Items only, before the coupon and delivery: total = subtotal - discount + deliveryFee.
   subtotal      Decimal       @db.Decimal(14, 2)
+  discount      Decimal       @default(0) @db.Decimal(14, 2)
+  deliveryFee   Decimal       @default(0) @db.Decimal(14, 2)
   total         Decimal       @db.Decimal(14, 2)
   itemCount     Int
+  /// The coupon used (kept as a snapshot code too, so the order reads the same if the coupon is deleted).
+  couponId      String?       @db.Uuid
+  couponCode    String?       @db.VarChar(40)
 
   /// Client-supplied Idempotency-Key: a double-clicked "Place order" creates one order.
   idempotencyKey String? @db.VarChar(100)
@@ -388,6 +396,7 @@ model Order {
   updatedAt     DateTime  @updatedAt
 
   user    User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  coupon  Coupon?     @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items   OrderItem[]
   payment Payment?
 
@@ -398,6 +407,8 @@ model Order {
   @@index([paymentStatus, expiresAt])
   @@index([createdAt])
   @@index([shippingCountry, shippingRegionCode, shippingCityCode])
+  @@index([couponId, userId])
+  @@index([paymentMethod, createdAt])
 }
 
 model OrderItem {
@@ -425,6 +436,13 @@ model OrderItem {
 
 enum PaymentProvider {
   STRIPE
+  COD
+}
+
+/// How the customer pays: online through Stripe Checkout, or in cash when the car is delivered.
+enum PaymentMethod {
+  STRIPE
+  COD
 }
 
 /// Exactly one payment per order (orderId is unique) and exactly one Stripe Checkout
@@ -534,6 +552,49 @@ model Deal {
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@index([active, startsAt, endsAt])
+  @@index([productId])
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+/// A discount code entered at checkout. Every rule is checked on the server when the order is placed.
+model Coupon {
+  id             String     @id @default(uuid()) @db.Uuid
+  /// Stored upper-case; customers can type it in any case.
+  code           String     @unique @db.VarChar(40)
+  description    String?    @db.VarChar(200)
+  type           CouponType
+  /// PERCENT: 1-100.
+  percentOff     Int?
+  /// FIXED: the amount off in each currency (prices are kept in both).
+  amountOffUsd   Decimal?   @db.Decimal(14, 2)
+  amountOffBdt   Decimal?   @db.Decimal(14, 2)
+  /// PERCENT: optional cap on the discount.
+  maxDiscountUsd Decimal?   @db.Decimal(14, 2)
+  maxDiscountBdt Decimal?   @db.Decimal(14, 2)
+  /// Optional minimum items subtotal.
+  minOrderUsd    Decimal?   @db.Decimal(14, 2)
+  minOrderBdt    Decimal?   @db.Decimal(14, 2)
+  /// When set, the coupon only discounts this car.
+  productId      String?    @db.Uuid
+  startsAt       DateTime   @default(now())
+  endsAt         DateTime
+  /// Total uses across all customers (null = unlimited). usedCount counts orders that hold it.
+  usageLimit     Int?
+  usedCount      Int        @default(0)
+  /// Uses per customer (null = unlimited).
+  perUserLimit   Int?       @default(1)
+  active         Boolean    @default(true)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  product Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orders  Order[]
+
+  @@index([active, endsAt])
   @@index([productId])
 }
 
