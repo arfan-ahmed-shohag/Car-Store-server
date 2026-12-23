@@ -15,14 +15,14 @@ const COPY: Record<
     subject: 'Order {n} confirmed: pay on delivery',
     heading: 'Thanks for your order!',
     intro:
-      "Your order is confirmed and is now being prepared. You'll pay in cash when the car is delivered. Our team will contact you to arrange delivery.",
+      "Your order is confirmed and is now being prepared. You'll pay in cash when the car is delivered. Our team will contact you to arrange delivery. Your invoice is attached to this email.",
     showItems: true,
   },
   PAID: {
     subject: 'Order {n} confirmed: thank you for your payment',
     heading: 'Thanks for your order!',
     intro:
-      "We've received your payment and your order is now being prepared. Our team will contact you to arrange delivery.",
+      "We've received your payment and your order is now being prepared. Our team will contact you to arrange delivery. Your invoice is attached to this email.",
     showItems: true,
   },
   SHIPPED: {
