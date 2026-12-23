@@ -220,7 +220,7 @@ src/
   dashboard/    customer and admin dashboard figures
   locations/    country, region, city and area lists
   mail/         SMTP transport and the email layout
-  common/       guards, decorators, interceptors, brand assets
+  common/       decorators, exception filter, response envelope, money and brand helpers
 prisma/         schema, migrations, seed
 ```
 
