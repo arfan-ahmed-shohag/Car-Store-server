@@ -5,12 +5,19 @@ import type { MailMessage } from '../mail/mail.module';
 import { formatOrderNumber } from './order.mapper';
 
 export type OrderMailEvent =
-  'PAID' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | 'REFUNDED';
+  'CONFIRMED' | 'PAID' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | 'REFUNDED';
 
 const COPY: Record<
   OrderMailEvent,
   { subject: string; heading: string; intro: string; showItems: boolean }
 > = {
+  CONFIRMED: {
+    subject: 'Order {n} confirmed: pay on delivery',
+    heading: 'Thanks for your order!',
+    intro:
+      "Your order is confirmed and is now being prepared. You'll pay in cash when the car is delivered. Our team will contact you to arrange delivery.",
+    showItems: true,
+  },
   PAID: {
     subject: 'Order {n} confirmed: thank you for your payment',
     heading: 'Thanks for your order!',
@@ -77,6 +84,16 @@ export function orderMailMessage(
     total: money(item.lineTotal, order.currency),
   }));
   const total = money(order.total, order.currency);
+  // Subtotal, coupon and delivery lines, shown only when the order has a discount or a fee.
+  const discount = toNumber(order.discount ?? 0) ?? 0;
+  const fee = toNumber(order.deliveryFee ?? 0) ?? 0;
+  const extras = [
+    ...(discount || fee ? [{ label: 'Subtotal', value: money(order.subtotal ?? order.total, order.currency) }] : []),
+    ...(discount ? [{ label: `Discount${order.couponCode ? ` (${order.couponCode})` : ''}`, value: `-${money(discount, order.currency)}` }] : []),
+    ...(discount || fee ? [{ label: 'Delivery', value: fee ? money(fee, order.currency) : 'Free' }] : []),
+  ];
+  const cash = order.paymentMethod === 'COD';
+  const showAddress = event === 'CONFIRMED' || event === 'PAID' || event === 'SHIPPED';
 
   const text = [
     `Hi ${name},`,
@@ -89,10 +106,11 @@ export function orderMailMessage(
           '',
           ...items.map((item) => `- ${item.label}: ${item.total}`),
           '',
-          `Total: ${total}`,
+          ...extras.map((extra) => `${extra.label}: ${extra.value}`),
+          `Total: ${total}${cash && event !== 'DELIVERED' ? ' (pay in cash on delivery)' : ''}`,
         ]
       : []),
-    ...(event === 'PAID' || event === 'SHIPPED'
+    ...(showAddress
       ? [
           '',
           `Delivering to: ${order.shippingName}, ${order.shippingPhone}`,
@@ -128,12 +146,13 @@ export function orderMailMessage(
       ${
         copy.showItems
           ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">${rows}
-        <tr><td style="padding:12px 0 0;font-weight:bold">Total</td><td style="padding:12px 0 0;font-weight:bold;text-align:right">${escapeHtml(total)}</td></tr>
+        ${extras.map((extra) => `<tr><td style="padding:8px 0 0;color:#756e67">${escapeHtml(extra.label)}</td><td style="padding:8px 0 0;color:#756e67;text-align:right">${escapeHtml(extra.value)}</td></tr>`).join('')}
+        <tr><td style="padding:12px 0 0;font-weight:bold">Total${cash ? ' <span style="font-weight:normal;color:#756e67">(cash on delivery)</span>' : ''}</td><td style="padding:12px 0 0;font-weight:bold;text-align:right">${escapeHtml(total)}</td></tr>
       </table>`
           : ''
       }
       ${
-        event === 'PAID' || event === 'SHIPPED'
+        showAddress
           ? `<p style="margin:22px 0 0;font-size:13px;color:#756e67"><strong style="color:#211c18">Delivering to</strong><br>${escapeHtml(order.shippingName)}, ${escapeHtml(order.shippingPhone)}<br>${escapeHtml(address)}</p>`
           : ''
       }
@@ -157,6 +176,11 @@ export interface OrderForMail {
   number: number;
   currency: Currency;
   total: DecimalLike;
+  subtotal?: DecimalLike;
+  discount?: DecimalLike;
+  deliveryFee?: DecimalLike;
+  couponCode?: string | null;
+  paymentMethod?: 'STRIPE' | 'COD';
   shippingName: string;
   shippingPhone: string;
   shippingAddress: string;

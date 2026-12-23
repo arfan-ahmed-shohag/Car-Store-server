@@ -23,6 +23,8 @@ import { normalisePhone } from '../../users/phone';
 import { PaginationQueryDto } from '../../common/pagination';
 
 const upper = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.toUpperCase() : value);
+/** Codes are stored upper-case; an empty box means no coupon. */
+const couponCode = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() || undefined : value);
 
 export const MAX_QUANTITY_PER_ITEM = 5;
 
@@ -83,7 +85,7 @@ export class ShippingAddressDto {
  * Only variant ids and quantities come from the client. Prices, names and totals are
  * always computed on the server from the database.
  */
-export class CreateOrderDto {
+export class QuoteOrderDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(10)
   @ValidateNested({ each: true }) @Type(() => OrderItemInputDto)
   items: OrderItemInputDto[];
@@ -91,6 +93,16 @@ export class CreateOrderDto {
   @Transform(upper) @IsIn(['USD', 'BDT'])
   currency: 'USD' | 'BDT';
 
+  /** Optional discount code; checked against every coupon rule on the server. */
+  @IsOptional() @Transform(couponCode) @IsString() @MaxLength(40)
+  couponCode?: string;
+
+  /** STRIPE (pay online now) or COD (pay in cash on delivery). Defaults to STRIPE. */
+  @IsOptional() @Transform(upper) @IsIn(['STRIPE', 'COD'], { message: 'Choose card payment or cash on delivery' })
+  paymentMethod?: 'STRIPE' | 'COD';
+}
+
+export class CreateOrderDto extends QuoteOrderDto {
   @ValidateNested() @Type(() => ShippingAddressDto)
   shipping: ShippingAddressDto;
 
@@ -116,6 +128,9 @@ export class AdminOrderQueryDto extends MyOrdersQueryDto {
 
   @IsOptional() @Matches(LOCATION_CODE)
   region?: string;
+
+  @IsOptional() @Transform(upper) @IsIn(['STRIPE', 'COD'])
+  paymentMethod?: 'STRIPE' | 'COD';
 }
 
 export class UpdateOrderStatusDto {

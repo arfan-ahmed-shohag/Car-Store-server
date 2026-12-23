@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type Stripe from 'stripe';
 import { Prisma, type Currency } from '../generated/prisma/client';
@@ -53,13 +53,17 @@ export class OrderPaymentService {
         paymentStatus: true,
         currency: true,
         total: true,
+        discount: true,
+        deliveryFee: true,
+        couponCode: true,
+        paymentMethod: true,
         expiresAt: true,
         user: { select: { email: true } },
         items: { select: { productName: true, variantName: true, imageUrl: true, unitPrice: true, quantity: true } },
         payment: { select: { stripeCheckoutSessionId: true, stripeCheckoutUrl: true, checkoutAttempt: true } },
       },
     });
-    if (order.paymentStatus !== 'UNPAID' || order.status !== 'PENDING' || !order.expiresAt || order.expiresAt <= new Date()) {
+    if (order.paymentMethod !== 'STRIPE' || order.paymentStatus !== 'UNPAID' || order.status !== 'PENDING' || !order.expiresAt || order.expiresAt <= new Date()) {
       throw new ConflictException('This order can no longer be paid');
     }
     if (order.payment?.stripeCheckoutSessionId && order.payment.stripeCheckoutUrl) {
@@ -69,6 +73,19 @@ export class OrderPaymentService {
     const attempt = order.payment?.checkoutAttempt ?? 1;
     const clientUrl = this.config.get('CLIENT_URL');
     const imageBase = clientUrl.startsWith('https://') ? clientUrl : null; // Stripe needs public https images
+    const currency = stripeCurrency(order.currency);
+    const idempotencyKey = attempt > 1 ? `checkout:${order.id}:${attempt}` : `checkout:${order.id}`;
+    // Stripe charges exactly the order total: items, minus the coupon (a one-off Stripe coupon
+    // for this order's discount), plus delivery (a fixed shipping rate).
+    const discountMinor = toMinorUnits(order.discount, order.currency);
+    const deliveryMinor = toMinorUnits(order.deliveryFee, order.currency);
+    const stripeCoupon =
+      discountMinor > 0
+        ? await this.stripe.client.coupons.create(
+            { amount_off: discountMinor, currency, duration: 'once', max_redemptions: 1, name: (order.couponCode ?? 'Discount').slice(0, 40) },
+            { idempotencyKey: `${idempotencyKey}:discount` },
+          )
+        : null;
     const session = await this.stripe.client.checkout.sessions.create(
       {
         mode: 'payment',
@@ -78,6 +95,16 @@ export class OrderPaymentService {
         success_url: `${clientUrl}/verify-order?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${clientUrl}/verify-order?order_id=${order.id}&cancelled=1`,
         metadata: { orderId: order.id, orderNumber: formatOrderNumber(order.number) },
+        ...(stripeCoupon && { discounts: [{ coupon: stripeCoupon.id }] }),
+        shipping_options: [
+          {
+            shipping_rate_data: {
+              type: 'fixed_amount',
+              display_name: deliveryMinor > 0 ? 'Delivery' : 'Free delivery',
+              fixed_amount: { amount: deliveryMinor, currency },
+            },
+          },
+        ],
         payment_intent_data: {
           metadata: { orderId: order.id, orderNumber: formatOrderNumber(order.number) },
           description: `AutoSphere order ${formatOrderNumber(order.number)}`,
@@ -87,7 +114,7 @@ export class OrderPaymentService {
           return {
             quantity: item.quantity,
             price_data: {
-              currency: stripeCurrency(order.currency),
+              currency,
               unit_amount: toMinorUnits(item.unitPrice, order.currency),
               product_data: { name: `${item.productName} (${item.variantName})`, ...(image && { images: [image] }) },
             },
@@ -96,7 +123,7 @@ export class OrderPaymentService {
       },
       // One key per attempt: retries of the same attempt get the same session; a reopened order
       // (attempt 2, 3…) gets a fresh one. The first attempt keeps the original key format.
-      { idempotencyKey: attempt > 1 ? `checkout:${order.id}:${attempt}` : `checkout:${order.id}` },
+      { idempotencyKey },
     );
 
     // Store the session once. If another request stored one first, use that one.
@@ -187,6 +214,7 @@ export class OrderPaymentService {
       if (count === 0) return false;
       if (paymentStatus) await tx.payment.updateMany({ where: { orderId }, data: { status: paymentStatus } });
       await this.restock(tx, orderId);
+      await this.releaseCoupon(tx, orderId);
       return true;
     });
   }
@@ -214,6 +242,7 @@ export class OrderPaymentService {
       if (count === 0) return false;
       await tx.payment.update({ where: { orderId }, data: { status: 'REFUNDED' } });
       await this.restock(tx, orderId);
+      await this.releaseCoupon(tx, orderId);
       return true;
     });
     if (refunded) this.orderMail.notify(orderId, 'REFUNDED');
@@ -238,6 +267,8 @@ export class OrderPaymentService {
         stockReleased: true,
         currency: true,
         createdAt: true,
+        userId: true,
+        coupon: { select: { id: true, perUserLimit: true } },
         payment: { select: { stripeCheckoutSessionId: true } },
         items: { select: { variantId: true, productId: true, quantity: true, unitPrice: true, productName: true, variantName: true } },
       },
@@ -289,6 +320,14 @@ export class OrderPaymentService {
         data: { status: 'PENDING', paymentStatus: 'UNPAID', stockReleased: false, cancelledAt: null, expiresAt },
       });
       if (count === 0) return;
+      if (order.coupon) {
+        // The coupon must still be valid to be used again; otherwise the order is priced on a deal that ended.
+        try {
+          await this.claimCoupon(tx, order.coupon.id, order.coupon.perUserLimit, order.userId);
+        } catch {
+          throw new ConflictException('The coupon on this order is no longer available. Please place a new order.');
+        }
+      }
       for (const item of order.items) {
         const reserved = await tx.productVariant.updateMany({
           where: { id: item.variantId, active: true, stock: { gte: item.quantity } },
@@ -388,6 +427,38 @@ export class OrderPaymentService {
       this.prisma.payment.update({ where: { orderId: payment.orderId }, data: { amountRefunded: refunded, status } }),
       this.prisma.order.update({ where: { id: payment.orderId }, data: { paymentStatus: status } }),
     ]);
+  }
+
+  /**
+   * Takes one use of a coupon inside an order transaction: re-checks its window and total limit
+   * with a conditional update, and the customer's own limit under a per-customer lock, so two
+   * parallel checkouts can't both take the last use.
+   */
+  async claimCoupon(tx: Prisma.TransactionClient, couponId: string, perUserLimit: number | null, userId: string): Promise<void> {
+    if (perUserLimit !== null) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`coupon:${couponId}:${userId}`}, 0))`;
+      const used = await tx.order.count({ where: { couponId, userId, status: { not: 'CANCELLED' } } });
+      if (used >= perUserLimit) throw new BadRequestException('You have already used this coupon');
+    }
+    const now = new Date();
+    const { count } = await tx.coupon.updateMany({
+      where: {
+        id: couponId,
+        active: true,
+        startsAt: { lte: now },
+        endsAt: { gt: now },
+        OR: [{ usageLimit: null }, { usedCount: { lt: this.prisma.coupon.fields.usageLimit } }],
+      },
+      data: { usedCount: { increment: 1 } },
+    });
+    if (count === 0) throw new BadRequestException('This coupon is no longer available');
+  }
+
+  /** A cancelled, expired or refunded order gives its coupon use back. */
+  private async releaseCoupon(tx: Prisma.TransactionClient, orderId: string): Promise<void> {
+    const order = await tx.order.findUnique({ where: { id: orderId }, select: { couponId: true } });
+    if (!order?.couponId) return;
+    await tx.coupon.updateMany({ where: { id: order.couponId, usedCount: { gt: 0 } }, data: { usedCount: { decrement: 1 } } });
   }
 
   private async restock(tx: Prisma.TransactionClient, orderId: string): Promise<void> {
