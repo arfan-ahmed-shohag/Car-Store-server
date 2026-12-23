@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client';
 import { toNumber } from '../common/money';
 import { paginated, skipTake } from '../common/pagination';
@@ -92,7 +92,7 @@ export class CouponsService {
 
   async update(id: string, dto: CouponDto) {
     await this.findOrThrow(id);
-    const row = await this.prisma.coupon.update({ where: { id }, data: await this.data(dto), select: couponSelect });
+    const row = await this.prisma.coupon.update({ where: { id }, data: await this.data(dto, id), select: couponSelect });
     return toCouponResponse(row);
   }
 
@@ -109,7 +109,13 @@ export class CouponsService {
   }
 
   /** Checks the rules that span fields, and keeps only the fields that belong to the coupon's type. */
-  private async data(dto: CouponDto): Promise<Prisma.CouponUncheckedCreateInput> {
+  private async data(dto: CouponDto, id?: string): Promise<Prisma.CouponUncheckedCreateInput> {
+    // Checked here for a clear message; the unique index still guards a race.
+    const taken = await this.prisma.coupon.findFirst({
+      where: { code: dto.code, ...(id ? { id: { not: id } } : {}) },
+      select: { id: true },
+    });
+    if (taken) throw new ConflictException('This coupon code is already in use');
     const startsAt = dto.startsAt ? new Date(dto.startsAt) : new Date();
     const endsAt = new Date(dto.endsAt);
     if (endsAt <= startsAt) throw new BadRequestException('The coupon must end after it starts');
