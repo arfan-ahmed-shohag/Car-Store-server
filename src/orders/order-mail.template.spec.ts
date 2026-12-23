@@ -62,4 +62,14 @@ describe('orderMailMessage', () => {
     );
     expect(refunded.text).toContain('Total: $39,500.00');
   });
+
+  it('uses the branded layout: inline logo, progress steps and a review button once delivered', () => {
+    const confirmed = orderMailMessage(order, 'PAID', 'https://shop.example');
+    expect(confirmed.html).toContain('src="cid:autosphere-logo"');
+    expect(confirmed.html).toContain('Confirmed');
+    // Customer text is escaped.
+    expect(confirmed.html).toContain('Nadia &lt;Rahman&gt;');
+    const delivered = orderMailMessage(order, 'DELIVERED', 'https://shop.example');
+    expect(delivered.html).toContain('https://shop.example/user/review');
+  });
 });
