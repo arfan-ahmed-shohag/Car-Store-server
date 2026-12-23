@@ -20,6 +20,7 @@ const LABELS: Record<string, string> = {
   phoneNumber: 'Phone number',
   phone: 'Phone number',
   email: 'Email',
+  query: 'Order number or phone number',
   isDefault: 'Default address',
   isFeatured: 'Featured',
   marketingOptIn: 'Newsletter preference',
