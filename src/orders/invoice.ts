@@ -1,13 +1,8 @@
 import PDFDocument from 'pdfkit';
+import { BRAND, brandLogo } from '../common/brand';
 
-/** The seller block on every invoice (the same details as the storefront footer). */
-export const SELLER = {
-  name: 'AutoSphere',
-  tagline: 'Drive better. Live safer.',
-  address: '12/B, Dhanmondi, Dhaka 1209, Bangladesh',
-  phone: '01762915294',
-  email: 'arfan.exprovia@gmail.com',
-} as const;
+/** The seller block on every invoice. */
+const SELLER = BRAND;
 
 export interface InvoiceData {
   orderNumber: string;
@@ -90,8 +85,12 @@ export function renderInvoice(data: InvoiceData): Promise<Buffer> {
 
   // ── Header ──
   doc.rect(0, 0, doc.page.width, 6).fill(COLORS.brand);
-  doc.font('Helvetica-Bold').fontSize(24).fillColor(COLORS.brand).text('AUTO', left, 44, { continued: true }).fillColor(COLORS.text).text('SPHERE');
-  doc.font('Helvetica').fontSize(8).fillColor(COLORS.muted).text(SELLER.tagline.toUpperCase(), left, 72, { characterSpacing: 1.5 });
+  const logo = brandLogo();
+  if (logo) doc.image(logo, left - 4, 34, { width: 176 });
+  else {
+    doc.font('Helvetica-Bold').fontSize(24).fillColor(COLORS.brand).text('AUTO', left, 44, { continued: true }).fillColor(COLORS.text).text('SPHERE');
+    doc.font('Helvetica').fontSize(8).fillColor(COLORS.muted).text(SELLER.tagline.toUpperCase(), left, 72, { characterSpacing: 1.5 });
+  }
 
   doc.font('Helvetica-Bold').fontSize(22).fillColor(COLORS.text).text('INVOICE', left, 42, { width, align: 'right' });
   doc.font('Helvetica').fontSize(10).fillColor(COLORS.muted).text(invoiceNumber(data.orderNumber), left, 68, { width, align: 'right' });
@@ -140,9 +139,10 @@ export function renderInvoice(data: InvoiceData): Promise<Buffer> {
   });
 
   // ── Items ──
-  const columns = { item: left + 10, qty: left + width * 0.55, unit: left + width * 0.63, amount: left + width * 0.81 };
-  const qtyWidth = width * 0.08;
-  const priceWidth = width * 0.17;
+  // Wide price columns: taka totals run to "BDT 99,999,999.99".
+  const columns = { item: left + 10, qty: left + width * 0.45, unit: left + width * 0.53, amount: left + width * 0.76 };
+  const qtyWidth = width * 0.06;
+  const priceWidth = width * 0.23;
   const tableHeader = (top: number) => {
     doc.rect(left, top, width, 24).fill(COLORS.soft);
     doc.font('Helvetica-Bold').fontSize(8).fillColor(COLORS.muted);
@@ -187,8 +187,8 @@ export function renderInvoice(data: InvoiceData): Promise<Buffer> {
     doc.addPage();
     y = 48;
   }
-  const labelX = left + width * 0.5;
-  const labelWidth = width * 0.3;
+  const labelX = left + width * 0.42;
+  const labelWidth = width * 0.28;
   const valueX = labelX + labelWidth;
   const valueWidth = right - valueX - 10;
   y += 16;
