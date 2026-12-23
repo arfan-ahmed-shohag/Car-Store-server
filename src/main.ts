@@ -1,4 +1,4 @@
-import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
+import { BadRequestException, Logger, ValidationPipe, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AppConfig } from './config/app-config.service';
+import { formatValidationErrors } from './common/validation-errors';
 
 async function bootstrap() {
   // rawBody keeps the exact bytes of each request so the Stripe webhook can verify its signature.
@@ -45,6 +46,8 @@ async function bootstrap() {
       transform: true,
       transformOptions: { enableImplicitConversion: false },
       stopAtFirstError: false,
+      // Readable messages, one per field: the first is `message`, all of them are in `errors`.
+      exceptionFactory: (errors) => new BadRequestException(formatValidationErrors(errors)),
     }),
   );
 
