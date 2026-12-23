@@ -11,6 +11,7 @@ function duplicateMessage(fields: string[]): string {
   if (fields.includes('email')) return 'This email is already registered';
   if (fields.includes('phoneNumber')) return 'This phone number is already registered';
   if (fields.includes('sku')) return 'This SKU is already used by another car';
+  if (fields.includes('code')) return 'This coupon code is already in use';
   if (fields.includes('slug')) return 'A car with this name already exists. Change the name or model.';
   const named = fields.filter((field) => field !== 'value');
   return named.length === 1 ? `This ${fieldLabel(named[0]).toLowerCase()} is already in use` : 'This item already exists';
