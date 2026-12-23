@@ -11,6 +11,7 @@ import { UploadsModule } from './uploads/uploads.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { ProductsModule } from './products/products.module';
 import { OrdersModule } from './orders/orders.module';
+import { CouponsModule } from './coupons/coupons.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { ContactModule } from './contact/contact.module';
 import { ContentModule } from './content/content.module';
@@ -44,6 +45,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CatalogModule,
     ProductsModule,
     OrdersModule,
+    CouponsModule,
     ReviewsModule,
     ContactModule,
     ContentModule,

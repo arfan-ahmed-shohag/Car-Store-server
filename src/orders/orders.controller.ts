@@ -18,7 +18,7 @@ import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentUser, Public, ResponseMessage, Roles, type AuthUser } from '../common/decorators';
 import { StripeService } from '../payments/stripe.service';
-import { AdminOrderQueryDto, CheckoutResultQueryDto, CreateOrderDto, MyOrdersQueryDto, UpdateOrderStatusDto } from './dto/order.dto';
+import { AdminOrderQueryDto, CheckoutResultQueryDto, CreateOrderDto, MyOrdersQueryDto, QuoteOrderDto, UpdateOrderStatusDto } from './dto/order.dto';
 import { OrderPaymentService } from './order-payment.service';
 import { OrdersService } from './orders.service';
 
@@ -31,12 +31,20 @@ export class OrdersController {
   /** Send a fresh `Idempotency-Key` (e.g. a UUID) per checkout attempt; repeats return the same order. */
   @Post()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  @ResponseMessage('Order created. Redirecting you to secure payment…')
+  @ResponseMessage('Order placed')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateOrderDto, @Headers('idempotency-key') idempotencyKey?: string) {
     if (idempotencyKey !== undefined && !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
       throw new BadRequestException('Invalid Idempotency-Key header');
     }
     return this.orders.create(user, dto, idempotencyKey);
+  }
+
+  /** The checkout summary (subtotal, coupon discount, delivery, total), priced by the server. */
+  @Post('quote')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  quote(@CurrentUser() user: AuthUser, @Body() dto: QuoteOrderDto) {
+    return this.orders.quote(user, dto);
   }
 
   @Get('my')

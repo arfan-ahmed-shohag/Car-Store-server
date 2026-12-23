@@ -8,8 +8,12 @@ export const orderSelect = {
   status: true,
   paymentStatus: true,
   currency: true,
+  paymentMethod: true,
   subtotal: true,
+  discount: true,
+  deliveryFee: true,
   total: true,
+  couponCode: true,
   itemCount: true,
   shippingName: true,
   shippingPhone: true,
@@ -82,8 +86,12 @@ export function toOrderResponse(order: OrderRow) {
     status: order.status,
     paymentStatus: order.paymentStatus,
     currency: order.currency,
+    paymentMethod: order.paymentMethod,
     subtotal: toNumber(order.subtotal)!,
+    discount: toNumber(order.discount)!,
+    deliveryFee: toNumber(order.deliveryFee)!,
     total: toNumber(order.total)!,
+    couponCode: order.couponCode,
     amountRefunded: toNumber(order.payment?.amountRefunded) ?? 0,
     itemCount: order.itemCount,
     items: order.items.map((item) => ({
@@ -115,7 +123,10 @@ export function toOrderResponse(order: OrderRow) {
     checkoutUrl: awaitingPayment ? (order.payment?.stripeCheckoutUrl ?? null) : null,
     // Expired orders can be reopened from "Pay now" (stock is reserved again on click).
     canPay: awaitingPayment || isReopenable(order),
-    canCancel: order.paymentStatus === 'UNPAID' && order.status === 'PENDING',
+    // Online orders while awaiting payment; cash orders until they ship.
+    canCancel:
+      order.paymentStatus === 'UNPAID' &&
+      (order.paymentMethod === 'COD' ? order.status === 'PROCESSING' : order.status === 'PENDING'),
     expiresAt: order.expiresAt,
     paidAt: order.paidAt,
     cancelledAt: order.cancelledAt,
